@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'timeout'
+require 'time'
 #
 # Provides database level functionality to support dynamic migration generation
 # and functions that are used to access features of the database across the application.
@@ -9,6 +10,7 @@ class Admin::MigrationGenerator
   DefaultMigrationSchema = Settings::DefaultMigrationSchema
   # Data dictionary rows change without any migration, so the cached copy must expire
   DataDicCacheTTL = 5.minutes
+  MIGRATION_TIMESTAMP_MUTEX = Mutex.new
 
   attr_accessor :db_migration_schema, :table_name, :all_implementation_fields,
                 :table_comments, :no_master_association, :prev_table_name, :belongs_to_model,
@@ -67,6 +69,22 @@ class Admin::MigrationGenerator
   # @return [String]
   def self.current_database
     connection.current_database
+  end
+
+  def self.next_migration_timestamp(dirname)
+    MIGRATION_TIMESTAMP_MUTEX.synchronize do
+      current_time = Time.now
+      previous_time = @last_migration_timestamp && Time.strptime(@last_migration_timestamp, '%Y%m%d%H%M%S')
+      timestamp_time = previous_time ? [current_time, previous_time + 1].max : current_time
+      timestamp = timestamp_time.strftime('%Y%m%d%H%M%S')
+
+      while Dir.exist?(dirname) && Dir.glob("#{timestamp}*", base: dirname).any?
+        timestamp_time = Time.strptime(timestamp, '%Y%m%d%H%M%S') + 1
+        timestamp = timestamp_time.strftime('%Y%m%d%H%M%S')
+      end
+
+      @last_migration_timestamp = timestamp
+    end
   end
 
   #
@@ -688,24 +706,16 @@ class Admin::MigrationGenerator
     dirname = db_migration_dirname export_type
 
     # Ensure we don't get overlapping migration version numbers or class names
-    migtime = Time.new.to_fs(:number)
     cname = nil
     version ||= migration_version
     cname_us = "#{mode}_#{name}_#{version}"
     raise FphsException, "Error in naming of migration #{cname_us}" if cname_us != cname_us.id_underscore
 
-    while Dir.glob("#{migtime}*", base: dirname).length > 0
-      sleep 1.5
-
-      migtime = Time.new.to_fs(:number)
-    end
-
+    migtime = self.class.next_migration_timestamp(dirname)
     filepath = "#{dirname}/#{migtime}_#{cname_us}.rb"
 
     FileUtils.mkdir_p dirname
     File.write(filepath, mig_text)
-    # Cheat way to ensure multiple migrations can not have the same timestamp during app type loads
-    sleep 1.2
     @do_migration = filepath
     filepath
   end
