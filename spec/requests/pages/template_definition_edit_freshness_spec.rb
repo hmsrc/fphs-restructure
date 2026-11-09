@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # Regression specs for issues #1525/#1526 and #1481: config-only edits keep the
-# cached page-template skeleton stable, while live template_config and data
-# responses carry fresh definition tokens across requests and workers.
+# cached page-template skeleton stable, while live template_config and index-data
+# ETags include current local and referenced definition tokens across requests.
 require 'rails_helper'
 require './db/table_generators/dynamic_models_table'
 
@@ -584,6 +584,46 @@ RSpec.describe 'Pages template freshness after dynamic definition edits', type: 
     expect(response.body).to include("\"vdef_version\":\"v#{worker_definition.current_def_version}\"")
   end
 
+  it 'returns 304 for unchanged index data and refreshes after a live definition edit' do
+    definition = create_dynamic_model(live_caption_options('WorkerOne'))
+    @master.current_user = @user
+    record = @master.dynamic_model__issue1525_template_recs.create!(current_user: @user, test1: 'unchanged')
+    path = "/masters/#{@master.id}/#{definition.base_route_segments}"
+    record_updated_at = record.reload.updated_at
+
+    get path, params: { cache_result: 'true' }
+    expect(response).to have_http_status(:ok)
+    original_etag = response.headers['ETag']
+    expect(original_etag).to be_present
+
+    get path, params: { cache_result: 'true' }, headers: { 'HTTP_IF_NONE_MATCH' => original_etag }
+    expect(response).to have_http_status(:not_modified)
+
+    unrelated_master = create_master(@user)
+    unrelated_master.current_user = @user
+    unrelated_master.dynamic_model__issue1525_template_recs.create!(current_user: @user, test1: 'outside-index')
+    get path, params: { cache_result: 'true' }, headers: { 'HTTP_IF_NONE_MATCH' => original_etag }
+    expect(response).to have_http_status(:not_modified)
+
+    stale_definition = DynamicModel.definition_cache.fetch(definition.id)
+    stale_updated_at = stale_definition.updated_at
+    worker_definition = DynamicModel.find(definition.id)
+    worker_definition.current_admin = @admin
+    worker_definition.options = live_caption_options('WorkerTwo')
+    change_setting('AllowDynamicMigrations', false)
+    begin
+      worker_definition.save!
+      worker_definition.update_columns(updated_at: stale_updated_at + 3.seconds)
+    ensure
+      change_setting('AllowDynamicMigrations', true)
+    end
+
+    expect(record.reload.updated_at).to eq(record_updated_at)
+    get path, params: { cache_result: 'true' }, headers: { 'HTTP_IF_NONE_MATCH' => original_etag }
+    expect(response).to have_http_status(:ok)
+    expect(response.headers['ETag']).not_to eq(original_etag)
+  end
+
   it 'caches template_config by its live resource token, not unrelated definition updates' do
     definition = create_dynamic_model(live_caption_options('ConfigOne'))
     @master.current_user = @user
@@ -667,6 +707,80 @@ RSpec.describe 'Pages template freshness after dynamic definition edits', type: 
     expect(response).to have_http_status(:ok)
     expect(response.body).to include('RootCaption')
     expect(response.body).to include('RefCaption')
+  ensure
+    ref_definition&.reload&.disable!(@admin) unless ref_definition&.disabled?
+  end
+
+  it 'revalidates index data when only a referenced definition changes' do
+    create_dynamic_model(live_caption_options('RootCaption'))
+    ref_table = 'issue1525_ref_recs'
+    TableGenerators.dynamic_models_table(ref_table, :create_do, 'test1', 'test2') unless
+      Admin::MigrationGenerator.table_exists?(ref_table)
+    DynamicModel.send(:remove_const, ref_table.singularize.ns_camelize) if
+      DynamicModel.const_defined?(ref_table.singularize.ns_camelize, false)
+    ref_definition = DynamicModel.create!(
+      current_admin: @admin, name: "Issue1525 ref #{SecureRandom.hex(4)}", table_name: ref_table,
+      schema_name: 'dynamic_test', category: :test, options: live_caption_options('RefCaption')
+    )
+    DynamicModel.define_models
+    Application.refresh_dynamic_defs
+    setup_access :dynamic_model__issue1525_ref_recs, user: @user
+    save_definition_options_without_migration(@dm, <<~YAML)
+      _configurations:
+        use_current_version: true
+
+      default:
+        fields:
+          - test1
+          - test2
+        caption_before:
+          test1: RootCaption
+        references:
+          dynamic_model__issue1525_ref_recs:
+            from: this
+            add: many
+    YAML
+    DynamicModel.reset_active_model_configurations!
+    Application.refresh_dynamic_defs
+    @master.current_user = @user
+    root = @master.dynamic_model__issue1525_template_recs.create!(current_user: @user, test1: 'root')
+    referenced = @master.dynamic_model__issue1525_ref_recs.create!(current_user: @user, test1: 'referenced')
+    ModelReference.create_with(root, referenced, force_create: true)
+    model_references = root.reload.model_references
+    expect(model_references).not_to be_empty
+    model_reference = model_references.find { |reference| reference.to_record_id == referenced.id }
+    expect(model_reference).to be_present
+    model_reference.current_user = @user
+    referenced_record = model_reference.to_record
+    expect(referenced_record).to respond_to(:vdef_version)
+    original_referenced_vdef_version = referenced_record.vdef_version
+    expect(original_referenced_vdef_version).to be_present
+    original_root_vdef_version = root.vdef_version
+    root_updated_at = root.updated_at
+    referenced_updated_at = referenced_record.updated_at
+    path = "/masters/#{@master.id}/#{@dm.base_route_segments}"
+
+    get path, params: { cache_result: 'true' }
+    expect(response).to have_http_status(:ok)
+    original_etag = response.headers['ETag']
+    expect(original_etag).to be_present
+    expect(response.body).to include('model_references')
+
+    save_definition_options_without_migration(ref_definition, live_caption_options('RefAfter'))
+    DynamicModel.define_models
+    Application.refresh_dynamic_defs
+    ref_definition.refresh_current_def_version!
+    root.reload
+    referenced_record.reload
+    updated_referenced_vdef_version = referenced_record.vdef_version
+    expect(root.vdef_version).to eq(original_root_vdef_version)
+    expect(root.updated_at).to eq(root_updated_at)
+    expect(referenced_record.updated_at).to eq(referenced_updated_at)
+    expect(updated_referenced_vdef_version).not_to eq(original_referenced_vdef_version)
+
+    get path, params: { cache_result: 'true' }, headers: { 'HTTP_IF_NONE_MATCH' => original_etag }
+    expect(response).to have_http_status(:ok)
+    expect(response.headers['ETag']).not_to eq(original_etag)
   ensure
     ref_definition&.reload&.disable!(@admin) unless ref_definition&.disabled?
   end
