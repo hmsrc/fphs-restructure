@@ -6,6 +6,26 @@ class Admin::ConfigLibrary < Admin::AdminBase
   include Dynamic::VersionHandler
 
   DEPENDENCY_REFRESH_ATTRIBUTES = %w[options name category format disabled].freeze
+  PENDING_DEPENDENCY_REFRESH_IDS = Set.new
+  PENDING_DEPENDENCY_REFRESH_IDS_MUTEX = Mutex.new
+
+  def self.queue_dependency_refresh(library_id)
+    PENDING_DEPENDENCY_REFRESH_IDS_MUTEX.synchronize do
+      PENDING_DEPENDENCY_REFRESH_IDS.add(library_id)
+    end
+  end
+
+  def self.consume_dependency_refresh(library_id)
+    PENDING_DEPENDENCY_REFRESH_IDS_MUTEX.synchronize do
+      PENDING_DEPENDENCY_REFRESH_IDS.delete?(library_id)
+    end
+  end
+
+  def self.clear_dependency_refresh(library_id)
+    PENDING_DEPENDENCY_REFRESH_IDS_MUTEX.synchronize do
+      PENDING_DEPENDENCY_REFRESH_IDS.delete(library_id)
+    end
+  end
 
   def self.valid_formats
     %w[yaml html markdown sql]
@@ -220,15 +240,14 @@ class Admin::ConfigLibrary < Admin::AdminBase
     return unless saved_change_to_id? ||
                   saved_changes.keys.any? { |attribute| DEPENDENCY_REFRESH_ATTRIBUTES.include?(attribute) }
 
-    @dependency_refresh_required = true
+    self.class.queue_dependency_refresh(id)
   end
 
   def dependency_refresh_required?
-    @dependency_refresh_required
+    self.class.consume_dependency_refresh(id)
   end
 
   def refresh_dependencies
-    reset_dependency_refresh_required
     return unless format.to_s == 'yaml'
 
     if Admin::AppTypeImport.import_in_progress?
@@ -239,7 +258,9 @@ class Admin::ConfigLibrary < Admin::AdminBase
   end
 
   def reset_dependency_refresh_required
-    @dependency_refresh_required = false
+    return if self.class.connection.transaction_open?
+
+    self.class.clear_dependency_refresh(id)
   end
 
   def valid_options

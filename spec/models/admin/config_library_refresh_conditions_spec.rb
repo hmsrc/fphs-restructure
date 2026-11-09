@@ -84,6 +84,47 @@ RSpec.describe Admin::ConfigLibrary, type: :model do
     expect(touches).to eq([:touched])
   end
 
+  it 'refreshes when a content change and a timestamp-only save use different instances in one transaction' do
+    library.save!
+    touches.clear
+
+    described_class.transaction do
+      first_instance = described_class.find(library.id)
+      first_instance.current_admin = @admin
+      first_instance.update!(options: "setting: changed\n")
+
+      last_instance = described_class.find(library.id)
+      last_instance.current_admin = @admin
+      last_instance.update!(updated_at: 1.second.from_now)
+    end
+
+    expect(touches).to eq([:touched])
+  end
+
+  it 'refreshes once after an import saves content and then a timestamp on different instances' do
+    library.save!
+    touches.clear
+    importer = double('app type importer')
+    allow(Admin::AppTypeImport).to receive(:new).and_return(importer)
+    allow(importer).to receive(:do_import_config) do
+      described_class.transaction do
+        first_instance = described_class.find(library.id)
+        first_instance.current_admin = @admin
+        first_instance.update!(options: "setting: imported\n")
+
+        last_instance = described_class.find(library.id)
+        last_instance.current_admin = @admin
+        last_instance.update!(updated_at: 1.second.from_now)
+      end
+      expect(touches).to be_empty
+      [:imported]
+    end
+
+    Admin::AppTypeImport.import_config('config', @admin, force_update: :force)
+
+    expect(touches).to eq([:touched])
+  end
+
   it 'refreshes dependants when a new library is created' do
     library.save!
 
