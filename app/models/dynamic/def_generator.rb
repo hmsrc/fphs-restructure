@@ -217,7 +217,9 @@ module Dynamic
     #
     # Handle reloading of routes on regeneration
     def routes_load
-      self.class.routes_load
+      Admin::AppTypeImport.run_now_or_after_import([:dynamic_definition_routes_load, self.class]) do
+        self.class.routes_load
+      end
     end
 
     #

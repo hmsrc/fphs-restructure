@@ -6,6 +6,22 @@ require 'rails_helper'
 RSpec.describe Admin::AppTypeImport, type: :model do
   let(:importer) { double('app type importer') }
 
+  def save_regenerated_definition
+    definition = DynamicModel.new(
+      name: "route_load_test_#{SecureRandom.hex(4)}",
+      table_name: "route_load_test_#{SecureRandom.hex(4)}s",
+      schema_name: 'dynamic_test'
+    )
+    definition.instance_variable_set(:@regenerate, true)
+    allow(definition).to receive(:ready_to_generate?).and_return(false)
+    %i[check_implementation_class add_master_association add_user_access_controls
+       reset_active_model_configurations! handle_config_triggers update_tracker_events
+       clean_schema other_regenerate_actions reload_routes_after_definition_change].each do |callback|
+      allow(definition).to receive(callback)
+    end
+    definition.save!(validate: false)
+  end
+
   before do
     allow(described_class).to receive(:new).and_return(importer)
   end
@@ -128,6 +144,27 @@ RSpec.describe Admin::AppTypeImport, type: :model do
       described_class.import_config('config', nil)
 
       expect(Rails.application.routes_reloader).to have_received(:reload!).once
+    end
+
+    it 'loads routes once per definition class after an import regenerates definitions' do
+      allow(DynamicModel).to receive(:routes_load)
+      allow(importer).to receive(:do_import_config) do
+        3.times { save_regenerated_definition }
+        expect(DynamicModel).not_to have_received(:routes_load)
+        [:imported]
+      end
+
+      described_class.import_config('config', nil)
+
+      expect(DynamicModel).to have_received(:routes_load).once
+    end
+
+    it 'loads routes immediately outside an import' do
+      allow(DynamicModel).to receive(:routes_load)
+
+      save_regenerated_definition
+
+      expect(DynamicModel).to have_received(:routes_load).once
     end
   end
 end
