@@ -5,6 +5,8 @@ class Admin::ConfigLibrary < Admin::AdminBase
   include AdminHandler
   include Dynamic::VersionHandler
 
+  DEPENDENCY_REFRESH_ATTRIBUTES = %w[options name category format disabled].freeze
+
   def self.valid_formats
     %w[yaml html markdown sql]
   end
@@ -59,7 +61,9 @@ class Admin::ConfigLibrary < Admin::AdminBase
   validate :unique_library
   validate :valid_options
 
-  after_commit :refresh_dependencies
+  after_save :mark_dependency_refresh_required
+  after_commit :refresh_dependencies, if: :dependency_refresh_required?
+  after_rollback :reset_dependency_refresh_required
 
   def clear_rails_cache_on_save?
     format.to_s != 'yaml'
@@ -212,7 +216,19 @@ class Admin::ConfigLibrary < Admin::AdminBase
     errors.add :name, "and format must be unique. Name: #{name}, category: #{category}, format: #{self.format}"
   end
 
+  def mark_dependency_refresh_required
+    return unless saved_change_to_id? ||
+                  saved_changes.keys.any? { |attribute| DEPENDENCY_REFRESH_ATTRIBUTES.include?(attribute) }
+
+    @dependency_refresh_required = true
+  end
+
+  def dependency_refresh_required?
+    @dependency_refresh_required
+  end
+
   def refresh_dependencies
+    reset_dependency_refresh_required
     return unless format.to_s == 'yaml'
 
     if Admin::AppTypeImport.import_in_progress?
@@ -220,6 +236,10 @@ class Admin::ConfigLibrary < Admin::AdminBase
     else
       self.class.refresh_dependencies_for([self])
     end
+  end
+
+  def reset_dependency_refresh_required
+    @dependency_refresh_required = false
   end
 
   def valid_options
