@@ -17,7 +17,11 @@ class Admin
                   :dyn_cname,
                   :id_list, :found_with_conditions,
                   :config_item, :import_failures,
-                  :current_key, :new_id
+                  :current_key, :new_id, :dynamic_definitions_pass, :first_pass_failed_items,
+                  :first_pass_changed_items
+
+    DynamicDefinitionKeys = %w[associated_external_identifiers associated_dynamic_models
+                               valid_associated_activity_logs].freeze
 
     #
     # Import an app type configuration from a yaml or json file
@@ -248,12 +252,7 @@ class Admin
       self.skip_fail = original_skip_fail
       import_config_sub_items 'associated_config_libraries', %w[name category format]
 
-      import_config_sub_items 'associated_external_identifiers', ['name']
-
-      import_config_sub_items 'associated_dynamic_models', ['table_name']
-
-      import_config_sub_items 'valid_associated_activity_logs',
-                              %w[item_type rec_type process_name]
+      import_dynamic_definitions_in_two_passes
 
       import_config_sub_items 'associated_general_selections', %w[item_type value]
 
@@ -297,6 +296,43 @@ class Admin
       raise ActiveRecord::Rollback if dry_run
 
       new_id
+    end
+
+    # Dynamic definitions may depend on tables of definitions imported later (for example a dynamic model
+    # with a foreign key to an activity log table). The first pass skips failures, rolling each failed item
+    # back to a savepoint. The second pass only retries the failed items and completes definitions whose
+    # tables or reference views could not be created until all the definitions were present.
+    # The second pass respects the requested skip_fail setting, so genuine errors are still reported.
+    def import_dynamic_definitions_in_two_passes
+      original_skip_fail = skip_fail
+      self.first_pass_failed_items = Set.new.compare_by_identity
+      self.first_pass_changed_items = Set.new.compare_by_identity
+      self.skip_fail = true
+      self.dynamic_definitions_pass = :first
+      import_dynamic_definitions
+      first_pass_results = import_results.slice(*DynamicDefinitionKeys)
+      DynamicDefinitionKeys.each { |key| import_failures.delete(key) }
+
+      self.skip_fail = original_skip_fail
+      self.dynamic_definitions_pass = :retry
+      import_dynamic_definitions
+      DynamicDefinitionKeys.each do |key|
+        next unless import_results.key?(key)
+
+        import_results[key] = (first_pass_results[key] || []) + (import_results[key] || [])
+      end
+    ensure
+      self.skip_fail = original_skip_fail
+      self.dynamic_definitions_pass = nil
+    end
+
+    def import_dynamic_definitions
+      import_config_sub_items 'associated_external_identifiers', ['name']
+
+      import_config_sub_items 'associated_dynamic_models', ['table_name']
+
+      import_config_sub_items 'valid_associated_activity_logs',
+                              %w[item_type rec_type process_name]
     end
 
     #
@@ -414,32 +450,63 @@ class Admin
         self.config_item = ci
         item_changes = nil
         next if config_item['disabled']
+        next if skip_dynamic_definition_retry_candidate?
 
         user = app_type_item_user(config_item['user_email'])
         next if user == :unknown
 
         app_type_item = find_app_type_item(lookup_existing_with_fields, filter_on:, compare_blanks_on:)
+        next if skip_dynamic_definition_retry_item?(app_type_item)
+
         new_vals = new_values_from_config(lookup_existing_with_fields, add_vals)
         new_vals[:user] = user if user
 
         new_vals[:disabled] = true if disable_if_disabled_user && (user&.disabled? || app_type_item&.user&.disabled?)
 
         begin
-          app_type_item, item_changes = create_or_update(app_type_item, new_vals)
+          app_type_item, item_changes = create_or_update_import_item(app_type_item, new_vals)
         rescue StandardError, FphsException => e
           fres = identifier_hash(app_type_item, found_with_conditions)
           fres['exception!'] = self.class.clean_exception(e)
           Rails.logger.warn fres
           raise unless skip_fail
 
+          record_first_pass_failure
           failures << fres
         end
 
         id_list << app_type_item.id if app_type_item && id_list
+        record_first_pass_change(item_changes)
         results << item_changes if item_changes
       end
       import_failures[key] = failures if failures.present?
       import_results[key] = results
+    end
+
+    def skip_dynamic_definition_retry_candidate?
+      dynamic_definitions_pass == :retry && !retry_candidate?
+    end
+
+    def skip_dynamic_definition_retry_item?(app_type_item)
+      dynamic_definitions_pass == :retry && !retry_in_second_pass?(app_type_item)
+    end
+
+    def create_or_update_import_item(app_type_item, new_vals)
+      return create_or_update(app_type_item, new_vals) unless dynamic_definitions_pass == :first
+
+      dyn_cname.transaction(requires_new: true) do
+        create_or_update(app_type_item, new_vals)
+      end
+    end
+
+    def record_first_pass_failure
+      first_pass_failed_items << config_item if dynamic_definitions_pass == :first
+    end
+
+    def record_first_pass_change(item_changes)
+      return unless item_changes && dynamic_definitions_pass == :first
+
+      first_pass_changed_items << config_item
     end
 
     #
@@ -653,7 +720,31 @@ class Admin
     # @param [ActiveRecord::Model] app_type_item
     # @return [true|false]
     def dyn_def_db_not_defined(app_type_item)
-      app_type_item.respond_to?(:table_or_view) && !app_type_item.table_or_view
+      return false unless app_type_item.respond_to?(:table_or_view)
+      return true unless app_type_item.table_or_view
+
+      dynamic_definitions_pass == :retry && reference_views_missing?(app_type_item)
+    end
+
+    # Reference views can only be created once the referenced definitions exist,
+    # so a definition imported before them must be updated again to complete its views.
+    def reference_views_missing?(app_type_item)
+      return false if app_type_item.disabled || !app_type_item.respond_to?(:reference_views_missing?)
+
+      app_type_item.reference_views_missing?
+    rescue StandardError, FphsException => e
+      Rails.logger.warn "Failed to check reference views for #{app_type_item.class.name} #{app_type_item.id}: #{e}"
+      false
+    end
+
+    # Only items that failed or changed in the first pass may need to be retried or completed
+    def retry_candidate?
+      first_pass_failed_items.include?(config_item) || first_pass_changed_items.include?(config_item)
+    end
+
+    def retry_in_second_pass?(app_type_item)
+      first_pass_failed_items.include?(config_item) ||
+        (app_type_item.present? && dyn_def_db_not_defined(app_type_item))
     end
 
     # Clean up user access controls that are not in the id_list
