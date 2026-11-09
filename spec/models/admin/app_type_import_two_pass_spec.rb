@@ -13,7 +13,7 @@ RSpec.describe Admin::AppTypeImport, type: :model do
     create_admin
     connection = ActiveRecord::Base.connection
     @original_search_path = connection.schema_search_path
-    @schema_names = Array.new(5) { "two_pass_#{SecureRandom.hex(4)}" }
+    @schema_names = Array.new(6) { "two_pass_#{SecureRandom.hex(4)}" }
     @generated_schema_names = @schema_names.dup
     @generated_schema_names.each { |schema_name| connection.execute("CREATE SCHEMA #{schema_name}") }
     connection.schema_search_path = [*@generated_schema_names, @original_search_path].join(',')
@@ -66,6 +66,41 @@ RSpec.describe Admin::AppTypeImport, type: :model do
     expect(DynamicModel.const_defined?(imported_model.model_class_name, false)).to be(true)
   end
 
+  it 'retries a chain of dynamic model views until their dependencies are ready' do
+    suffix = "t#{SecureRandom.hex(4)}"
+    app_name = new_app_name
+    activity_log = activity_log_definition(
+      process_name: "chain_source_#{suffix}",
+      updated_at: '2024-01-03T00:00:00Z'
+    )
+    model_a_table = "two_pass_chain_a_#{suffix}s"
+    model_b_table = "two_pass_chain_b_#{suffix}s"
+    model_a = dynamic_model_definition(
+      table_name: model_a_table,
+      options: view_options(model_b_table),
+      updated_at: '2024-01-01T00:00:00Z'
+    )
+    model_b = dynamic_model_definition(
+      table_name: model_b_table,
+      options: view_options(activity_log_table_name(activity_log[:process_name])),
+      updated_at: '2024-01-02T00:00:00Z'
+    )
+
+    app_type, results = import_definitions(
+      app_name,
+      dynamic_models: [model_a, model_b],
+      activity_logs: [activity_log],
+      skip_fail: false,
+      force_update: nil
+    )
+
+    expect(app_type).to be_a(Admin::AppType)
+    expect(results).not_to have_key('failures')
+    expect(relation_exists?(activity_log_table_name(activity_log[:process_name]))).to be(true)
+    expect(relation_exists?(model_b_table)).to be(true)
+    expect(relation_exists?(model_a_table)).to be(true)
+  end
+
   it 'creates reference views for earlier activity logs after later referenced logs are imported' do
     suffix = "t#{SecureRandom.hex(4)}"
     app_name = new_app_name
@@ -100,6 +135,10 @@ RSpec.describe Admin::AppTypeImport, type: :model do
 
     expect(app_type).to be_a(Admin::AppType)
     expect(results).not_to have_key('failures')
+    activity_log_entries = results.dig('updates / creations', 'valid_associated_activity_logs')
+    activity_log_ids = activity_log_entries.map { |entry| entry.respond_to?(:id) ? entry.id : entry['id'] }.compact
+    expect(activity_log_ids.uniq).to eq(activity_log_ids)
+
     reference_view = Admin::MigrationGenerator.reference_view_name(
       activity_log_table_name(source_process),
       activity_log_table_name(target_process)
@@ -112,9 +151,10 @@ RSpec.describe Admin::AppTypeImport, type: :model do
     app_name = new_app_name
     invalid_process = "invalid_item_#{suffix}"
     valid_process = "rollback_valid_#{suffix}"
+    invalid_item_type = "missing_item_#{suffix}"
     invalid_log = activity_log_definition(
       process_name: invalid_process,
-      item_type: "missing_item_#{suffix}",
+      item_type: invalid_item_type,
       updated_at: '2024-01-01T00:00:00Z'
     )
     valid_log = activity_log_definition(
@@ -131,6 +171,7 @@ RSpec.describe Admin::AppTypeImport, type: :model do
 
     expect(result).to be_a(Admin::AppTypeImport)
     expect(error).to be_a(StandardError)
+    expect(error.message).to include(invalid_item_type)
     expect(ActivityLog.exists?(process_name: invalid_process)).to be(false)
     expect(ActivityLog.exists?(process_name: valid_process)).to be(false)
   end
@@ -248,7 +289,7 @@ RSpec.describe Admin::AppTypeImport, type: :model do
     }
   end
 
-  def dynamic_model_definition(table_name:, options:)
+  def dynamic_model_definition(table_name:, options:, updated_at: '2024-01-01T00:00:00Z')
     {
       name: table_name.humanize,
       table_name:,
@@ -258,7 +299,7 @@ RSpec.describe Admin::AppTypeImport, type: :model do
       field_list: 'master_id',
       category: 'test',
       options:,
-      updated_at: '2024-01-01T00:00:00Z'
+      updated_at:
     }
   end
 

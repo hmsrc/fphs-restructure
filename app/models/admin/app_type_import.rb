@@ -17,11 +17,13 @@ class Admin
                   :dyn_cname,
                   :id_list, :found_with_conditions,
                   :config_item, :import_failures,
-                  :current_key, :new_id, :dynamic_definitions_pass, :first_pass_failed_items,
-                  :first_pass_changed_items
+                  :current_key, :new_id, :dynamic_definitions_pass, :first_pass_changed_items,
+                  :dynamic_definition_failed_items, :dynamic_definition_incomplete_items,
+                  :dynamic_definition_retry_candidates, :dynamic_definition_retry_failed_items
 
     DynamicDefinitionKeys = %w[associated_external_identifiers associated_dynamic_models
                                valid_associated_activity_logs].freeze
+    MAX_DYNAMIC_DEFINITION_RETRY_PASSES = 5
 
     #
     # Import an app type configuration from a yaml or json file
@@ -252,7 +254,7 @@ class Admin
       self.skip_fail = original_skip_fail
       import_config_sub_items 'associated_config_libraries', %w[name category format]
 
-      import_dynamic_definitions_in_two_passes
+      import_dynamic_definitions_with_retries
 
       import_config_sub_items 'associated_general_selections', %w[item_type value]
 
@@ -298,32 +300,78 @@ class Admin
       new_id
     end
 
-    # Dynamic definitions may depend on tables of definitions imported later (for example a dynamic model
-    # with a foreign key to an activity log table). The first pass skips failures, rolling each failed item
-    # back to a savepoint. The second pass only retries the failed items and completes definitions whose
-    # tables or reference views could not be created until all the definitions were present.
-    # The second pass respects the requested skip_fail setting, so genuine errors are still reported.
-    def import_dynamic_definitions_in_two_passes
+    # Retry dynamic definitions until dependent tables and reference views are available.
+    # Retry passes skip failures inside savepoints; a final caller-controlled pass handles
+    # any remaining genuine failures.
+    def import_dynamic_definitions_with_retries
       original_skip_fail = skip_fail
-      self.first_pass_failed_items = Set.new.compare_by_identity
+      merged_results, pending_items, pending_failed_items = run_first_dynamic_definition_pass
+      merged_results = run_dynamic_definition_retry_passes(merged_results, pending_items, pending_failed_items)
+      if dynamic_definition_failed_items.present?
+        merged_results = run_final_dynamic_definition_pass(merged_results, original_skip_fail)
+      end
+      publish_dynamic_definition_results(merged_results)
+    ensure
+      self.skip_fail = original_skip_fail
+      self.dynamic_definitions_pass = nil
+    end
+
+    def run_first_dynamic_definition_pass
+      self.dynamic_definition_failed_items = Set.new.compare_by_identity
       self.first_pass_changed_items = Set.new.compare_by_identity
       self.skip_fail = true
       self.dynamic_definitions_pass = :first
       import_dynamic_definitions
-      first_pass_results = import_results.slice(*DynamicDefinitionKeys)
-      DynamicDefinitionKeys.each { |key| import_failures.delete(key) }
 
-      self.skip_fail = original_skip_fail
-      self.dynamic_definitions_pass = :retry
-      import_dynamic_definitions
-      DynamicDefinitionKeys.each do |key|
-        next unless import_results.key?(key)
+      results = merge_dynamic_definition_results({}, import_results.slice(*DynamicDefinitionKeys))
+      clear_dynamic_definition_failures
+      pending_items = Set.new.compare_by_identity
+      pending_items.merge(dynamic_definition_failed_items)
+      pending_items.merge(first_pass_changed_items)
+      [results, pending_items, dynamic_definition_failed_items]
+    end
 
-        import_results[key] = (first_pass_results[key] || []) + (import_results[key] || [])
+    def run_dynamic_definition_retry_passes(results, pending_items, pending_failed_items)
+      retry_passes = 0
+      while pending_items.any? && retry_passes < MAX_DYNAMIC_DEFINITION_RETRY_PASSES
+        self.dynamic_definition_retry_candidates = pending_items
+        self.dynamic_definition_retry_failed_items = pending_failed_items
+        self.dynamic_definition_failed_items = Set.new.compare_by_identity
+        self.dynamic_definition_incomplete_items = Set.new.compare_by_identity
+        self.skip_fail = true
+        self.dynamic_definitions_pass = :retry
+        clear_dynamic_definition_failures
+        import_dynamic_definitions
+        results = merge_dynamic_definition_results(results, import_results.slice(*DynamicDefinitionKeys))
+
+        next_pending_items = Set.new.compare_by_identity
+        next_pending_items.merge(dynamic_definition_failed_items)
+        next_pending_items.merge(dynamic_definition_incomplete_items)
+        retry_passes += 1
+
+        break if next_pending_items.empty?
+        break if (pending_items - next_pending_items).empty?
+
+        pending_items = next_pending_items
+        pending_failed_items = dynamic_definition_failed_items
       end
-    ensure
+      results
+    end
+
+    def run_final_dynamic_definition_pass(results, original_skip_fail)
+      self.dynamic_definition_retry_candidates = dynamic_definition_failed_items
+      self.dynamic_definition_retry_failed_items = dynamic_definition_failed_items
       self.skip_fail = original_skip_fail
-      self.dynamic_definitions_pass = nil
+      self.dynamic_definitions_pass = :final
+      clear_dynamic_definition_failures
+      import_dynamic_definitions
+      merge_dynamic_definition_results(results, import_results.slice(*DynamicDefinitionKeys))
+    end
+
+    def publish_dynamic_definition_results(results)
+      DynamicDefinitionKeys.each do |key|
+        import_results[key] = results[key] if results.key?(key)
+      end
     end
 
     def import_dynamic_definitions
@@ -471,12 +519,13 @@ class Admin
           Rails.logger.warn fres
           raise unless skip_fail
 
-          record_first_pass_failure
+          record_dynamic_definition_failure
           failures << fres
         end
 
         id_list << app_type_item.id if app_type_item && id_list
         record_first_pass_change(item_changes)
+        record_dynamic_definition_incomplete(app_type_item)
         results << item_changes if item_changes
       end
       import_failures[key] = failures if failures.present?
@@ -484,29 +533,78 @@ class Admin
     end
 
     def skip_dynamic_definition_retry_candidate?
-      dynamic_definitions_pass == :retry && !retry_candidate?
+      return false unless %i[retry final].include?(dynamic_definitions_pass)
+
+      !dynamic_definition_retry_candidates.include?(config_item)
     end
 
     def skip_dynamic_definition_retry_item?(app_type_item)
-      dynamic_definitions_pass == :retry && !retry_in_second_pass?(app_type_item)
+      return false unless %i[retry final].include?(dynamic_definitions_pass)
+      return false if dynamic_definition_retry_failed_items.include?(config_item)
+
+      app_type_item.blank? || !dyn_def_db_not_defined(app_type_item)
     end
 
     def create_or_update_import_item(app_type_item, new_vals)
-      return create_or_update(app_type_item, new_vals) unless dynamic_definitions_pass == :first
+      return create_or_update(app_type_item, new_vals) unless %i[first retry].include?(dynamic_definitions_pass)
 
       dyn_cname.transaction(requires_new: true) do
         create_or_update(app_type_item, new_vals)
       end
     end
 
-    def record_first_pass_failure
-      first_pass_failed_items << config_item if dynamic_definitions_pass == :first
+    def record_dynamic_definition_failure
+      return unless %i[first retry].include?(dynamic_definitions_pass)
+
+      dynamic_definition_failed_items << config_item
     end
 
     def record_first_pass_change(item_changes)
       return unless item_changes && dynamic_definitions_pass == :first
 
       first_pass_changed_items << config_item
+    end
+
+    def record_dynamic_definition_incomplete(app_type_item)
+      return unless dynamic_definitions_pass == :retry && app_type_item.present?
+      return unless dyn_def_db_not_defined(app_type_item)
+
+      dynamic_definition_incomplete_items << config_item
+    end
+
+    def clear_dynamic_definition_failures
+      DynamicDefinitionKeys.each { |key| import_failures.delete(key) }
+    end
+
+    def merge_dynamic_definition_results(results, pass_results)
+      DynamicDefinitionKeys.each do |key|
+        next unless results.key?(key) || pass_results.key?(key)
+
+        entries = results.fetch(key, []) + pass_results.fetch(key, [])
+        results[key] = merge_dynamic_definition_result_entries(entries)
+      end
+      results
+    end
+
+    def merge_dynamic_definition_result_entries(entries)
+      merged = []
+      indexes_by_id = {}
+      entries.each do |entry|
+        id = dynamic_definition_result_id(entry)
+        if id.present? && indexes_by_id.key?(id)
+          merged[indexes_by_id[id]] = entry
+        else
+          indexes_by_id[id] = merged.length if id.present?
+          merged << entry
+        end
+      end
+      merged
+    end
+
+    def dynamic_definition_result_id(entry)
+      return entry.id if entry.respond_to?(:id)
+
+      entry['id'] || entry[:id] if entry.is_a?(Hash)
     end
 
     #
@@ -723,7 +821,7 @@ class Admin
       return false unless app_type_item.respond_to?(:table_or_view)
       return true unless app_type_item.table_or_view
 
-      dynamic_definitions_pass == :retry && reference_views_missing?(app_type_item)
+      %i[retry final].include?(dynamic_definitions_pass) && reference_views_missing?(app_type_item)
     end
 
     # Reference views can only be created once the referenced definitions exist,
@@ -735,16 +833,6 @@ class Admin
     rescue StandardError, FphsException => e
       Rails.logger.warn "Failed to check reference views for #{app_type_item.class.name} #{app_type_item.id}: #{e}"
       false
-    end
-
-    # Only items that failed or changed in the first pass may need to be retried or completed
-    def retry_candidate?
-      first_pass_failed_items.include?(config_item) || first_pass_changed_items.include?(config_item)
-    end
-
-    def retry_in_second_pass?(app_type_item)
-      first_pass_failed_items.include?(config_item) ||
-        (app_type_item.present? && dyn_def_db_not_defined(app_type_item))
     end
 
     # Clean up user access controls that are not in the id_list
