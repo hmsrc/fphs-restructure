@@ -616,11 +616,20 @@ class Admin
       if !app_type_item
         app_type_item = item_changes = dyn_cname.create! new_vals
       elsif app_type_item && (
-            app_type_item.updated_at.to_i <= config_item_timestamp.to_i ||
-            force_update ||
-            dyn_def_db_not_defined(app_type_item)
-          )
-        if force_update == :force || dyn_def_db_not_defined(app_type_item)
+        app_type_item.updated_at.to_i <= config_item_timestamp.to_i ||
+        force_update ||
+        dyn_def_db_not_defined(app_type_item)
+      )
+        dynamic_definition_missing = nil
+        # Equal timestamps commonly follow a forced import; only re-save when config values differ.
+        if force_update.nil? && app_type_item.updated_at.to_i == config_item_timestamp.to_i
+          dynamic_definition_missing = dyn_def_db_not_defined(app_type_item)
+          return [app_type_item, nil] if !dynamic_definition_missing &&
+                                         config_matches_existing_item?(app_type_item, new_vals)
+        end
+
+        if force_update == :force || dynamic_definition_missing ||
+           (dynamic_definition_missing.nil? && dyn_def_db_not_defined(app_type_item))
           new_vals['updated_at'] = DateTime.now
         elsif force_update == :changed
         # no change should be made
@@ -858,6 +867,28 @@ class Admin
                    current_admin: admin
         end
       end
+    end
+
+    private
+
+    def config_matches_existing_item?(app_type_item, new_vals)
+      columns = app_type_item.class.column_names
+      new_vals.all? do |key, value|
+        name = key.to_s
+        if name == 'user'
+          app_type_item.user_id == value&.id
+        elsif columns.include?(name)
+          value = false if name == 'disabled' && !app_type_item.disabled
+          type = app_type_item.class.type_for_attribute(name)
+          type.cast(value) == app_type_item[name]
+        else
+          true
+        end
+      rescue StandardError
+        false
+      end
+    rescue StandardError
+      false
     end
   end
 end
