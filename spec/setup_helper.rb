@@ -9,6 +9,73 @@ $STARTED_AT = DateTime.now.to_i
 module SetupHelper
   SpecTallyTable = 'rails_spec_db_tally'
   DefaultMigrationsDir = 'db/migrations'
+  LAZY_APP_SCHEMAS = %w[play_ipa sample_tracking study_info study_rec].freeze
+
+  class AppDefinitionTally < ActiveRecord::Base
+    self.table_name = 'ml_app.rails_spec_db_tally'
+    self.primary_key = nil
+  end
+
+  def self.app_definition_classes
+    [ExternalIdentifier, DynamicModel, ActivityLog]
+  end
+
+  def self.suspend_app_definitions(*schemas)
+    schemas = LAZY_APP_SCHEMAS if schemas.empty?
+    raise ArgumentError, 'Not a lazy app schema' unless (schemas - LAZY_APP_SCHEMAS).empty?
+
+    changed = false
+    ActiveRecord::Base.transaction do
+      app_definition_classes.each do |klass|
+        definitions = klass.active.where(schema_name: schemas)
+        ids = definitions.pluck(:id)
+        next if ids.empty?
+
+        names = ids.map { |id| "suspended_app_definition/#{klass.name}/#{id}" }
+        existing_names = AppDefinitionTally.where(name: names).pluck(:name)
+        rows = (names - existing_names).map { |name| { name:, updated_at: Time.current } }
+        AppDefinitionTally.insert_all!(rows) if rows.any?
+        definitions.where(id: ids).update_all(disabled: true, updated_at: Time.current)
+        ids.each { |id| klass.definition_cache.delete(id) }
+        changed = true
+      end
+    end
+    refresh_app_definitions if changed
+  end
+
+  def self.resume_app_definitions(*schemas)
+    raise ArgumentError, 'Not a lazy app schema' unless schemas.any? && (schemas - LAZY_APP_SCHEMAS).empty?
+
+    resumed = []
+    ActiveRecord::Base.transaction do
+      app_definition_classes.each do |klass|
+        prefix = "suspended_app_definition/#{klass.name}/"
+        names = AppDefinitionTally.where('name LIKE ?', "#{prefix}%").pluck(:name)
+        ids = names.map { |name| Integer(name.delete_prefix(prefix)) }
+        definitions = klass.where(schema_name: schemas, id: ids)
+        restored = definitions.to_a
+        resumed.concat(restored)
+        definitions.update_all(disabled: false, updated_at: Time.current) if definitions.exists?
+        restored.each { |definition| klass.definition_cache.delete(definition.id) }
+        restored_names = restored.map { |definition| "#{prefix}#{definition.id}" }
+        AppDefinitionTally.where(name: restored_names).delete_all
+      end
+    end
+    return if resumed.empty?
+
+    app_definition_classes.each(&:reset_active_model_configurations!)
+    resumed.each do |definition|
+      definition.reload.generate_model
+      definition.add_master_association
+    end
+    refresh_app_definitions
+  end
+
+  def self.refresh_app_definitions
+    app_definition_classes.each(&:reset_active_model_configurations!)
+    reload_configs
+    Rails.cache.clear
+  end
 
   def self.raise_if_stale_instance_variables!(instance_variables)
     instance_variables.each do |var|

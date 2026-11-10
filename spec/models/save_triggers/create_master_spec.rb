@@ -1,6 +1,6 @@
 require 'rails_helper'
 
-AlNameGenTestCm = 'Gen Test ELT Save'
+AlNameGenTestCm = 'Gen Test ELT Cm'
 
 RSpec.describe SaveTriggers::CreateMaster, type: :model do
   include ModelSupport
@@ -22,7 +22,7 @@ RSpec.describe SaveTriggers::CreateMaster, type: :model do
 
   before_all do
     SetupHelper.setup_al_player_contact_phones
-    SetupHelper.setup_al_gen_tests AlNameGenTestCm, 'elt_save_test', 'player_contact'
+    SetupHelper.setup_al_gen_tests AlNameGenTestCm, 'elt_save_cm', 'player_contact'
     create_user
   end
 

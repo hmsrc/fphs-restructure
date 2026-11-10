@@ -235,7 +235,7 @@ RSpec.describe SaveTriggers::PullExternalData, type: :model do
 
   before :all do
     SetupHelper.setup_al_player_contact_phones
-    @aldef = SetupHelper.setup_al_gen_tests 'Test Pull External', 'test_pull_external', 'player_contact'
+    @aldef = SetupHelper.setup_al_gen_tests 'Test Pull External PED', 'test_pull_ped', 'player_contact'
     create_user
     @master = create_master
     @player_contact = @master.player_contacts.create! data: '(617)123-1234 b', rec_type: :phone, rank: 10

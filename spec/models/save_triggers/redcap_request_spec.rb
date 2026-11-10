@@ -18,7 +18,7 @@ RSpec.describe SaveTriggers::RedcapRequest, type: :model do
 
   before_all do
     SetupHelper.setup_al_player_contact_phones
-    @aldef = SetupHelper.setup_al_gen_tests 'Test Pull External', 'test_pull_external', 'player_contact'
+    @aldef = SetupHelper.setup_al_gen_tests 'Test Pull External RR', 'test_pull_rr', 'player_contact'
   end
 
   before :example do
