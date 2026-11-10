@@ -1,0 +1,113 @@
+# frozen_string_literal: true
+
+# Verifies app type imports skip unchanged items at equal timestamps without ignoring meaningful config changes.
+require 'rails_helper'
+
+RSpec.describe Admin::AppTypeImport, type: :model do
+  include ModelSupport
+
+  before do
+    Seeds.setup
+    create_admin
+    @app_name = "same_timestamp_#{SecureRandom.hex(5)}"
+    @config_timestamp = Time.utc(2024, 1, 2, 3, 4, 5)
+  end
+
+  def app_config(value: 'configured value', updated_at: @config_timestamp)
+    {
+      app_type: {
+        name: @app_name,
+        label: @app_name.humanize,
+        default_schema_name: 'ml_app',
+        app_configurations: [
+          {
+            name: 'create master with',
+            value:,
+            updated_at: updated_at.iso8601
+          }
+        ]
+      }
+    }
+  end
+
+  def import(config, force_update: nil)
+    described_class.import_config(config, @admin, format: :raw, force_update:)
+  end
+
+  it 'does not update unchanged items after a true force update' do
+    config = app_config
+    import(config)
+    import(config, force_update: true)
+    item = Admin::AppConfiguration.find_by!(app_type: Admin::AppType.find_by!(name: @app_name))
+    expect(item.updated_at.to_i).to eq(@config_timestamp.to_i)
+    previous_updated_at = item.updated_at
+
+    expect_any_instance_of(described_class).not_to receive(:update_app_type_item)
+    import(config)
+
+    expect(item.reload.updated_at).to eq(previous_updated_at)
+  end
+
+  it 'applies a hand-edited value when the item timestamp still equals the config timestamp' do
+    config = app_config
+    import(config)
+    import(config, force_update: true)
+    item = Admin::AppConfiguration.find_by!(app_type: Admin::AppType.find_by!(name: @app_name))
+    item.update_column(:value, 'hand edited')
+
+    import(config)
+
+    expect(item.reload.value).to eq('configured value')
+  end
+
+  it 'keeps newer items and applies newer config timestamps' do
+    config = app_config
+    import(config)
+    item = Admin::AppConfiguration.find_by!(app_type: Admin::AppType.find_by!(name: @app_name))
+
+    import(app_config(value: 'older config'))
+    expect(item.reload.value).to eq('configured value')
+
+    newer_timestamp = Time.current + 1.hour
+    import(app_config(value: 'newer config', updated_at: newer_timestamp))
+
+    expect(item.reload.value).to eq('newer config')
+    expect(item.updated_at.to_i).to eq(newer_timestamp.to_i)
+  end
+
+  it 'still updates when force_update is :force or :changed' do
+    config = app_config
+    import(config)
+    item = Admin::AppConfiguration.find_by!(app_type: Admin::AppType.find_by!(name: @app_name))
+
+    import(app_config(value: 'changed by :force'), force_update: :force)
+    expect(item.reload.value).to eq('changed by :force')
+
+    import(app_config(value: 'changed by :changed'), force_update: :changed)
+    expect(item.reload.value).to eq('changed by :changed')
+  end
+
+  it 'compares user associations and the effective disabled value without assigning attributes' do
+    item = Admin::AppConfiguration.new(user_id: 17, value: 'configured value', disabled: false)
+    importer = described_class.new({}, @admin, format: :raw, force_update: nil)
+    values = { user: instance_double(User, id: 17), 'disabled' => true, 'value' => 'configured value', current_admin: @admin }
+
+    expect(importer.send(:config_matches_existing_item?, item, values)).to be(true)
+    values[:user] = instance_double(User, id: 18)
+    expect(importer.send(:config_matches_existing_item?, item, values)).to be(false)
+    expect(item.user_id).to eq(17)
+  end
+
+  it 'updates a dynamic definition when its backing table is missing at an equal timestamp' do
+    item = instance_double(DynamicModel, updated_at: @config_timestamp, disabled: false)
+    importer = described_class.new({}, @admin, format: :raw, force_update: nil)
+    importer.config_item = { 'updated_at' => @config_timestamp.iso8601 }
+    allow(importer).to receive(:dyn_def_db_not_defined).with(item).and_return(true)
+    allow(importer).to receive(:update_app_type_item) do |_existing_item, new_values|
+      expect(new_values['updated_at']).to be_a(DateTime)
+      :updated
+    end
+
+    expect(importer.create_or_update(item, { 'name' => 'changed' })).to eq([item, :updated])
+  end
+end
