@@ -162,11 +162,6 @@ SetupHelper.check_bhs_assignments_table
 
 SetupHelper.run_test_migrations unless ENV['SKIP_DB_SETUP']
 
-if ENV['RUN_APP_SPECS'] == 'true' && !ENV.fetch('SKIP_APP_SETUP', nil)
-  put_now 'Run extra app setups'
-  SetupHelper.run_extra_setups
-end
-
 put_now 'RSpec configure'
 
 RSpec.configure do |config|
@@ -186,6 +181,7 @@ RSpec.configure do |config|
     end
     put_now 'Precompiled assets'
 
+    SetupHelper.suspend_app_definitions
     SetupHelper.seed_database
     put_now 'Done before suite'
   end

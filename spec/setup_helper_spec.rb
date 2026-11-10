@@ -1,10 +1,81 @@
 # frozen_string_literal: true
 
-# Verify NFS setup and rolled-back migration cleanup without modifying shared test directories.
+# Verify isolated filesystem setup and lazy app definition lifetimes.
 require 'tmpdir'
 require 'rails_helper'
 
 RSpec.describe SetupHelper do
+  describe 'lazy app definitions' do
+    it 'registers only imported app schemas, not shared suite schemas' do
+      expect(described_class::LAZY_APP_SCHEMAS).to contain_exactly(
+        'play_ipa', 'sample_tracking', 'study_info', 'study_rec'
+      )
+    end
+
+    it 'does not import apps when suspending an empty schema' do
+      expect(described_class).not_to receive(:run_extra_setups)
+      expect { described_class.suspend_app_definitions('study_rec') }.not_to raise_error
+    end
+
+    context 'with isolated definitions' do
+      before do
+        allow(described_class).to receive(:refresh_app_definitions)
+        @definitions = described_class.app_definition_classes.to_h do |klass|
+          allow_any_instance_of(klass).to receive(:generate_model)
+          allow_any_instance_of(klass).to receive(:add_master_association)
+          attributes = klass.first!.attributes.except('id')
+          rows = [
+            ['play_ipa', false], ['play_ipa', true], ['study_info', false],
+            ['dynamic_test', false], ['ref_data', false]
+          ].map do |schema, disabled|
+            attributes.merge('schema_name' => schema, 'disabled' => disabled, 'updated_at' => 1.day.ago)
+          end
+          ids = klass.insert_all!(rows, returning: %w[id]).rows.flatten
+          [klass, ids.map { |id| klass.find(id) }]
+        end
+      end
+
+      it 'suspends all three definition types only in the selected app schema' do
+        described_class.suspend_app_definitions('play_ipa')
+
+        @definitions.each_value do |active, inactive, other_app, suite_owned, reference_data|
+          expect(active.reload.disabled).to be(true)
+          expect(active.updated_at).to be > 1.hour.ago
+          expect(inactive.reload.disabled).to be(true)
+          expect([other_app, suite_owned, reference_data].map { |record| record.reload.disabled }).to eq([false] * 3)
+        end
+      end
+
+      it 'persists resumable IDs and preserves pre-disabled versions across repeated suspension' do
+        2.times { described_class.suspend_app_definitions('play_ipa') }
+        described_class.resume_app_definitions('play_ipa')
+
+        @definitions.each do |klass, (active, inactive, *)|
+          expect(active.reload.disabled).to be(false)
+          expect(inactive.reload.disabled).to be(true)
+          expect(described_class::AppDefinitionTally.where(name: "suspended_app_definition/#{klass.name}/#{active.id}"))
+            .not_to exist
+        end
+      end
+
+      it 'resumes one app without enabling another suspended app' do
+        described_class.suspend_app_definitions('play_ipa', 'study_info')
+        described_class.resume_app_definitions('study_info')
+
+        @definitions.each_value do |active, inactive, other_app, *|
+          expect(active.reload.disabled).to be(true)
+          expect(inactive.reload.disabled).to be(true)
+          expect(other_app.reload.disabled).to be(false)
+        end
+      end
+    end
+
+    it 'rejects suspension or resume of suite-owned schemas' do
+      expect { described_class.suspend_app_definitions('ref_data') }.to raise_error(ArgumentError)
+      expect { described_class.resume_app_definitions('dynamic_test') }.to raise_error(ArgumentError)
+    end
+  end
+
   def with_isolated_filestore
     filesystem = NfsStore::Manage::Filesystem
     original_nfs_store_directory = filesystem.nfs_store_directory

@@ -97,7 +97,6 @@ module FeatureSupport
       visit '/users/sign_in'
       finish_page_loading
       finish_form_formatting
-      have_css('#new_user')
 
       if all('#new_user').empty?
         # Avoid a weird race condition
@@ -177,14 +176,14 @@ module FeatureSupport
     dismiss_all_alerts
     sleep 1
 
-    have_css('.navbar-right a[data-do-action="show-user-options"]')
+    expect(page).to have_css('.navbar-right a[data-do-action="show-user-options"]', wait: 10)
     user_menu = find('.navbar-right a[data-do-action="show-user-options"]')
     page.execute_script('arguments[0].scrollIntoView(true);', user_menu)
     sleep 0.3
     user_menu.click
 
-    have_css('.navbar-right li.dropdown.open .dropdown-menu')
-    expect(page).to have_css('.dropdown-menu a[data-do-action="user-logout"]')
+    expect(page).to have_css('.navbar-right li.dropdown.open .dropdown-menu', wait: 10)
+    expect(page).to have_css('.dropdown-menu a[data-do-action="user-logout"]', wait: 10)
 
     logout_link = find('.dropdown-menu a[data-do-action="user-logout"]')
     page.execute_script('arguments[0].scrollIntoView(true);', logout_link)
@@ -195,9 +194,10 @@ module FeatureSupport
     dismiss_all_alerts
   end
 
+  # Waits (with retry) until form formatting and collapse transitions have completed
   def finish_form_formatting
-    have_no_css('.formatting-block')
-    have_no_css('.collapsing')
+    expect(page).to have_no_css('.formatting-block', wait: 10)
+    expect(page).to have_no_css('.collapsing', wait: 10)
   end
 
   # Navigate to the master record search result and expand it so tabs are rendered
@@ -254,7 +254,7 @@ module FeatureSupport
       force_modal_hide
     else
       finish_form_formatting
-      have_css('button[data-dismiss="modal"]')
+      expect(page).to have_css('button[data-dismiss="modal"]', wait: 10)
       b = all('button[data-dismiss="modal"]', wait: false)
       b.first.click if b && !b.empty?
       # wait for the modal to fade out before continuing
@@ -282,7 +282,7 @@ module FeatureSupport
 
   def open_player_element(el, items)
     dismiss_modal
-    have_css('.player-info-header')
+    expect(page).to have_css('.player-info-header', wait: 10)
     if items.length > 1 # it opens automatically if there is only one result
       el.find('.player-info-header').click
     else
@@ -294,7 +294,7 @@ module FeatureSupport
     # Wait for the master record to load
 
     expect(page).to have_css("##{h}.loaded-master-main")
-    have_css("##{h}.collapse.in")
+    expect(page).to have_css("##{h}.collapse.in", wait: 10)
     find "##{h}.collapse.in"
     h
   end
@@ -317,14 +317,13 @@ module FeatureSupport
   end
 
   def all_master_record_expanders
-    has_css?(ResultsMasterExpander)
     all(ResultsMasterExpander)
   end
 
   #
   # Expand a master record by its index in the results list (0-based)
   def expand_master(index)
-    has_css?('.results-panel')
+    expect(page).to have_css('.results-panel', wait: 10)
     finish_form_formatting
     els = all_master_record_expanders
     el = els[index]
@@ -411,7 +410,7 @@ module FeatureSupport
     if all('.tracker-tree-results').empty?
       # Click the tab
       c = 'a[data-panel-tab="tracker"]'
-      have_css(c)
+      expect(page).to have_css(c, wait: 10)
       find(c).click
     end
     expect(page).to have_css '.tracker-tree-results'

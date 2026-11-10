@@ -3,7 +3,7 @@
 # Covers save-trigger updates to item flags by ID and name.
 require 'rails_helper'
 
-AlNameGenTestSif = 'Gen Test ELT Save'
+AlNameGenTestSif = 'Gen Test ELT Sif'
 
 RSpec.describe SaveTriggers::SetItemFlags, type: :model do
   include ModelSupport
@@ -11,7 +11,7 @@ RSpec.describe SaveTriggers::SetItemFlags, type: :model do
 
   with_activity_log_setup(
     gen_test_name: AlNameGenTestSif,
-    process_name: 'elt_save_test',
+    process_name: 'elt_save_sif',
     item_type: 'player_contact',
     player_contact_phones: true
   )

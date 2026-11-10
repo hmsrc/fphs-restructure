@@ -1,6 +1,6 @@
 require 'rails_helper'
 
-AlNameGenTestCur = 'Gen Test ELT Save'
+AlNameGenTestCur = 'Gen Test ELT Cur'
 
 RSpec.describe SaveTriggers::ChangeUserRoles, type: :model do
   include ModelSupport
@@ -8,7 +8,7 @@ RSpec.describe SaveTriggers::ChangeUserRoles, type: :model do
 
   before :all do
     SetupHelper.setup_al_player_contact_phones
-    SetupHelper.setup_al_gen_tests AlNameGenTestCur, 'elt_save_test', 'player_contact'
+    SetupHelper.setup_al_gen_tests AlNameGenTestCur, 'elt_save_cur', 'player_contact'
 
     # Use a dedicated alt app type rather than the last active one, which changes between runs
     # as other specs commit app types. Committed records persist, so find before creating.

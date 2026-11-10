@@ -14,7 +14,7 @@ require 'rails_helper'
 # than setting ignore_configurable_valid_if directly) to prove force_not_valid
 # applies it end-to-end. The `data` format validation is intentionally left
 # unguarded, so a separate example confirms it remains enforced.
-AlNameGenTestUr = 'Gen Test ELT Save'
+AlNameGenTestUr = 'Gen Test ELT Save UR'
 
 RSpec.describe SaveTriggers::UpdateReference, type: :model do
   include ModelSupport
@@ -23,12 +23,12 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
   describe 'updating a referenced model from an activity log' do
     before :example do
       SetupHelper.setup_al_player_contact_phones
-      SetupHelper.setup_al_gen_tests AlNameGenTestUr, 'elt_save_test', 'player_contact'
+      SetupHelper.setup_al_gen_tests AlNameGenTestUr, 'elt_save_ur', 'player_contact'
       create_user
       @master = create_master
       @player_contact = @master.player_contacts.create! data: '(617)123-1234 b', rec_type: :phone, rank: 10
       @al = create_item master: @master
-      add_reference_def_to(@al, [player_contacts: { from: 'this', add: 'many' }])
+      add_reference_def_to(@al, [{ player_contacts: { from: 'this', add: 'many' } }])
       expect(@al.master_id).to eq @master.id
       setup_access @al.resource_name, resource_type: :activity_log_type, access: :create, user: @user
     end
@@ -63,11 +63,11 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
 
   describe 'updating a referenced activity log from an activity log' do
     before :context do
-      SetupHelper.setup_al_gen_tests 'Gen Test ELT', 'elt', 'player_contact'
+      SetupHelper.setup_al_gen_tests 'Gen Test ELT UR', 'elt_ur', 'player_contact'
     end
 
     before :example do
-      al_name = 'Gen Test ELT'
+      al_name = 'Gen Test ELT UR'
 
       create_admin
       create_user
@@ -103,7 +103,7 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
           editable_if:
             always: true
           references:
-            activity_log__player_contact_elt:
+            activity_log__player_contact_elt_ur:
               from: this
               add: one_to_this
               also_disable_record: true
@@ -115,9 +115,9 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
           save_trigger:
             on_update:
               update_reference:
-                activity_log__player_contact_elt:
+                activity_log__player_contact_elt_ur:
                   first:
-                    activity_log__player_contact_elts:
+                    activity_log__player_contact_elt_urs:
                       extra_log_type: mr_ref_pc
                       update: return_result
 
@@ -137,7 +137,7 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
           editable_if:
             always: true
           references:
-            activity_log__player_contact_elt:
+            activity_log__player_contact_elt_ur:
               from: this
               add: one_to_this
               also_disable_record: true
@@ -149,9 +149,9 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
           save_trigger:
             on_update:
               update_reference:
-                - activity_log__player_contact_elt:
+                - activity_log__player_contact_elt_ur:
                     first:
-                      activity_log__player_contact_elts:
+                      activity_log__player_contact_elt_urs:
                         extra_log_type: mr_ref_pc
                         update: return_result
                     with:
@@ -210,10 +210,10 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
                   master_id: @master.id }
 
       # Check we can create the basic activity log
-      al_pc = ActivityLog::PlayerContactElt.new(select_call_direction: 'from staff',
-                                                extra_log_type: 'mr_ref_pc',
-                                                select_who: 'abc',
-                                                master: @master)
+      al_pc = ActivityLog::PlayerContactEltUr.new(select_call_direction: 'from staff',
+                                                  extra_log_type: 'mr_ref_pc',
+                                                  select_who: 'abc',
+                                                  master: @master)
 
       al_pc.save!
       ei = al_pc.create_embedded_item({ rank: 10, data: pn_first, rec_type: :phone })
@@ -227,13 +227,13 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
       expect(al_pc.embedded_item).to eq pc
 
       # Now create the activity log with create_reference defined
-      al_cr = ActivityLog::PlayerContactElt.new(select_call_direction: 'from staff',
-                                                extra_log_type: 'mr_ref_al',
-                                                select_who: 'abc',
-                                                master: @master)
+      al_cr = ActivityLog::PlayerContactEltUr.new(select_call_direction: 'from staff',
+                                                  extra_log_type: 'mr_ref_al',
+                                                  select_who: 'abc',
+                                                  master: @master)
       al_cr.save!
 
-      expect(ActivityLog::PlayerContactElt.find_by(al_hash)).to eq al_pc
+      expect(ActivityLog::PlayerContactEltUr.find_by(al_hash)).to eq al_pc
       al_pc.clear_embedded_item_memo
       ei = al_pc.embedded_item
 
@@ -246,13 +246,13 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
       # Now create the activity log with create_reference with_result defined
       @master.player_contacts.create!(pc_hash_2)
 
-      al_cr = ActivityLog::PlayerContactElt.new(select_call_direction: 'from staff',
-                                                extra_log_type: 'mr_ref_al2',
-                                                select_who: 'abc',
-                                                master: @master)
+      al_cr = ActivityLog::PlayerContactEltUr.new(select_call_direction: 'from staff',
+                                                  extra_log_type: 'mr_ref_al2',
+                                                  select_who: 'abc',
+                                                  master: @master)
       al_cr.save!
 
-      expect(ActivityLog::PlayerContactElt.find_by(al_hash)).to eq al_pc
+      expect(ActivityLog::PlayerContactEltUr.find_by(al_hash)).to eq al_pc
 
       # Update the activity log to fire the save_trigger on_update
       al_cr.update!(select_who: 'def')
@@ -267,7 +267,7 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
   describe 'force_not_valid on a referenced PlayerInfo (issue #1281)' do
     before :example do
       SetupHelper.setup_al_player_contact_phones
-      SetupHelper.setup_al_gen_tests AlNameGenTestUr, 'elt_save_test', 'player_contact'
+      SetupHelper.setup_al_gen_tests AlNameGenTestUr, 'elt_save_ur', 'player_contact'
       create_user
       @master = create_master
       setup_access PlayerInfo.resource_name, resource_type: :table, access: :create, user: @user
@@ -310,7 +310,7 @@ RSpec.describe SaveTriggers::UpdateReference, type: :model do
   describe 'force_not_valid on a referenced PlayerContact rec_type presence (issue #1281)' do
     before :example do
       SetupHelper.setup_al_player_contact_phones
-      SetupHelper.setup_al_gen_tests AlNameGenTestUr, 'elt_save_test', 'player_contact'
+      SetupHelper.setup_al_gen_tests AlNameGenTestUr, 'elt_save_ur', 'player_contact'
       create_user
       @master = create_master
       @player_contact = @master.player_contacts.create! data: '(617)123-1234 b', rec_type: :phone, rank: 10
