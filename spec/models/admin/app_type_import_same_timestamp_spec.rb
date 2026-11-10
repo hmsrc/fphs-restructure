@@ -98,6 +98,32 @@ RSpec.describe Admin::AppTypeImport, type: :model do
     expect(item.user_id).to eq(17)
   end
 
+  it 'skips dynamic definition saves when option config differs only by CRLF line endings' do
+    stored_options = "default:\n  fields:\n    - item\n"
+    config_options = stored_options.gsub("\n", "\r\n")
+    item = DynamicModel.new(options: stored_options, disabled: false, updated_at: @config_timestamp)
+    importer = described_class.new({}, @admin, format: :raw, force_update: nil)
+    importer.config_item = { 'updated_at' => @config_timestamp.iso8601 }
+    allow(importer).to receive(:dyn_def_db_not_defined).with(item).and_return(false)
+
+    expect(importer).not_to receive(:update_app_type_item)
+    expect(importer.create_or_update(item, { 'options' => config_options })).to eq([item, nil])
+  end
+
+  it 'still saves dynamic definition option content changes when timestamps are equal' do
+    stored_options = "default:\n  fields:\n    - item\n"
+    config_options = "default:\r\n  fields:\r\n    - changed\r\n"
+    item = DynamicModel.new(options: stored_options, disabled: false, updated_at: @config_timestamp)
+    importer = described_class.new({}, @admin, format: :raw, force_update: nil)
+    importer.config_item = { 'updated_at' => @config_timestamp.iso8601 }
+    allow(importer).to receive(:dyn_def_db_not_defined).with(item).and_return(false)
+    allow(importer).to receive(:update_app_type_item)
+      .with(item, hash_including('options' => config_options))
+      .and_return(:updated)
+
+    expect(importer.create_or_update(item, { 'options' => config_options })).to eq([item, :updated])
+  end
+
   it 'updates a dynamic definition when its backing table is missing at an equal timestamp' do
     item = instance_double(DynamicModel, updated_at: @config_timestamp, disabled: false)
     importer = described_class.new({}, @admin, format: :raw, force_update: nil)
