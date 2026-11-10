@@ -879,6 +879,11 @@ class Admin
           app_type_item.user_id == value&.id
         elsif columns.include?(name)
           value = false if name == 'disabled' && !app_type_item.disabled
+          if app_type_item.respond_to?(:clean_options_yaml) &&
+             app_type_item.class.respond_to?(:option_configs_attr) &&
+             name == app_type_item.class.option_configs_attr.to_s && value.is_a?(String)
+            value = value.gsub("\r\n", "\n")
+          end
           type = app_type_item.class.type_for_attribute(name)
           type.cast(value) == app_type_item[name]
         else
