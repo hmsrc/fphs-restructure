@@ -1,6 +1,6 @@
 Download ruby-advisory-db ...
 Cloning into '/root/.local/share/ruby-advisory-db'...
 ruby-advisory-db:
-  advisories:	1378 advisories
-  last updated:	2026-11-16 08:16:38 -0500
-  commit:	6c4efcdc4187a078c0a8a5e943ec346c4a49ab07
+  advisories:	1423 advisories
+  last updated:	2026-12-03 13:05:45 -0500
+  commit:	244fc8738c9d43e2b0c4b6ff2f85e712e602c819
