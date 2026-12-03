@@ -1,6 +1,23 @@
 # frozen_string_literal: true
 
+require 'capybara/selenium/driver'
+require 'capybara/selenium/driver_specializations/chrome_driver'
+
 module BrowserHelper
+  # Chrome 158+ rejects origin '*' in Storage.clearDataForOrigin ("* is not a valid URL"),
+  # which Capybara 3.40 uses in its session reset. Clear cookies via the Network domain instead.
+  module ChromeResetCompat
+    def execute_cdp(cmd, params = {})
+      if cmd == 'Storage.clearDataForOrigin' && params[:origin] == '*'
+        return super('Network.clearBrowserCookies')
+      end
+
+      super
+    end
+  end
+
+  Capybara::Selenium::Driver::ChromeDriver.prepend ChromeResetCompat
+
   BASE_BROWSER_PORT = 9887
   @@running = {}
   $browser_driver = nil
@@ -83,6 +100,8 @@ module BrowserHelper
   def set_up_chrome_driver(app, browser_args)
     options = Selenium::WebDriver::Chrome::Options.new(args: browser_args)
     service = Selenium::WebDriver::Chrome::Service.new
+    # Capture the browser console so failed JavaScript system examples can report errors (see rails_helper)
+    options.add_option('goog:loggingPrefs', { browser: 'ALL' })
     if ENV['DEBUG_JS'] == 'true'
       # service.log = $stdout
       options.add_preference('browser.logging_prefs', 'ALL')

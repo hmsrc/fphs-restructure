@@ -12,6 +12,8 @@ Administration is provided in [External Identifiers](/admin/external_identifiers
 
 !defs(external_identifier_field_defs.yaml)
 
+Because an external identifier's `name` is also its database table and resource name, neither `name` nor its fields (`external_id_attribute` and `extra_fields`) may start with `all`, `any`, `not_all` or `not_any` followed by the end of the name or a non-letter. Names such as `allow_this_request`, `anyone` and `allergies` are unaffected. Reserved condition-selection prefixes are reported as configuration notices without preventing saving. See [Conditions](../general/conditions.md) for details.
+
 ## Contents
 
 - [Detailed Options](detailed_options.md)

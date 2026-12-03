@@ -7,8 +7,10 @@
 # inline data URI image conversion (#1148), literal/template/array phones+emails (#1152),
 # config app_type for role lookup + error message improvements (#1172), and when
 # substitutions are made - content_template_text is resolved as the trigger fires, with
+# do_not_email recipient retention and the require_email_sent compatibility option (#1559),
 # missing tags blanked, while a named content template is resolved when the message is
-# sent, where a missing tag raises (#1381), and automatic tracker-entry opt-out (#1479).
+# sent, where a missing tag raises (#1381), automatic tracker-entry opt-out (#1479), and
+# layout/content template names resolved from the triggered item (#1615).
 
 require 'rails_helper'
 
@@ -29,6 +31,90 @@ RSpec.describe SaveTriggers::Notify, type: :model do
 
     before :example do
       setup_notify_example
+    end
+
+    it 'creates a notification for do-not-email users by default' do
+      recipient = User.find(@non_template_user_ids.first)
+      recipient.update!(do_not_email: true)
+      config = {
+        type: 'email',
+        users: [recipient.id],
+        layout_template: @layout.name,
+        content_template: @content.name,
+        subject: 'do not email test'
+      }
+      trigger = SaveTriggers::Notify.new(config, @al)
+      expect(HandleMessageNotificationJob).to receive(:perform_later)
+        .with(instance_of(Messaging::MessageNotification), hash_including(require_email_sent: false))
+        .and_return(nil)
+
+      trigger.perform
+
+      notification = @al.save_trigger_results['notify_messages'].first
+      expect(trigger.receiving_user_ids).to eq [recipient.id]
+      expect(notification.recipient_user_ids).to eq [recipient.id]
+      expect(@al.save_trigger_results['notify_errors']).to eq [nil]
+    end
+
+    it 'keeps do-not-email users out when require_email_sent is enabled' do
+      recipient = User.find(@non_template_user_ids.first)
+      recipient.update!(do_not_email: true)
+      config = {
+        type: 'email',
+        users: [recipient.id],
+        layout_template: @layout.name,
+        content_template: @content.name,
+        subject: 'required email test',
+        require_email_sent: true
+      }
+      trigger = SaveTriggers::Notify.new(config, @al)
+      expect(HandleMessageNotificationJob).not_to receive(:perform_later)
+
+      trigger.perform
+
+      expect(trigger.receiving_user_ids).to be_empty
+      expect(@al.save_trigger_results['notify_messages']).to be_empty
+      expect(@al.save_trigger_results['notify_errors'].first).to include('No recipients')
+    end
+
+    describe 'require_email_sent resolved from a conditional reference' do
+      # The option accepts a literal, a {{{template}}} or a conditional hash, as no_tracker_entry does.
+      # A conditional return_value that resolves to a present value requires email; nil does not.
+      def notify_config_requiring(reference)
+        {
+          type: 'email',
+          users: [User.find(@non_template_user_ids.first).id],
+          layout_template: @layout.name,
+          content_template: @content.name,
+          subject: 'conditional require email',
+          require_email_sent: reference
+        }
+      end
+
+      it 'keeps do-not-email users when the reference resolves to nothing' do
+        User.find(@non_template_user_ids.first).update!(do_not_email: true)
+        @al.update_columns(notes: nil)
+        expect(HandleMessageNotificationJob).to receive(:perform_later)
+          .with(instance_of(Messaging::MessageNotification), hash_including(require_email_sent: false))
+          .and_return(nil)
+
+        trigger = SaveTriggers::Notify.new(notify_config_requiring({ this: { notes: 'return_value' } }), @al)
+        trigger.perform
+
+        expect(trigger.receiving_user_ids).to eq [@non_template_user_ids.first]
+      end
+
+      it 'filters do-not-email users when the reference resolves to a value' do
+        User.find(@non_template_user_ids.first).update!(do_not_email: true)
+        @al.update_columns(notes: 'require')
+        expect(HandleMessageNotificationJob).not_to receive(:perform_later)
+
+        trigger = SaveTriggers::Notify.new(notify_config_requiring({ this: { notes: 'return_value' } }), @al)
+        trigger.perform
+
+        expect(trigger.receiving_user_ids).to be_empty
+        expect(@al.save_trigger_results['notify_errors'].first).to include('No recipients')
+      end
     end
 
     it 'generates a message notification and job' do
@@ -64,6 +150,113 @@ RSpec.describe SaveTriggers::Notify, type: :model do
       expected_text = "<html><head><style>body {font-family: sans-serif;}</style></head><body><h1>Test Email</h1><div><p>This is some content.</p><p>Related to master_id #{master.id}. This is a name: #{expected_name}.</p></div></body></html>"
 
       expect(res).to eq expected_text
+    end
+
+    describe 'template names resolved from the triggered item' do
+      def template_name_config(layout_template:, content_template:)
+        {
+          type: 'email',
+          role: 'test',
+          layout_template:,
+          content_template:,
+          subject: 'template name test'
+        }
+      end
+
+      def create_notification_for_templates(config)
+        trigger = SaveTriggers::Notify.new(config, @al)
+        allow(trigger).to receive(:queue_job)
+        trigger.perform
+        expect(@al.save_trigger_results['notify_errors']).to eq [nil]
+        @al.save_trigger_results['notify_messages'].first
+      end
+
+      it 'resolves a layout template substitution before creating the message notification' do
+        @al.update!(notes: @layout.name, current_user: @user)
+
+        notification = create_notification_for_templates(
+          template_name_config(layout_template: '{{notes}}', content_template: @content.name)
+        )
+
+        expect(notification.layout_template_name).to eq @layout.name
+      end
+
+      it 'resolves a conditional layout template name before creating the message notification' do
+        @al.update!(notes: @layout.name, current_user: @user)
+
+        notification = create_notification_for_templates(
+          template_name_config(layout_template: { this: { notes: 'return_value' } },
+                               content_template: @content.name)
+        )
+
+        expect(notification.layout_template_name).to eq @layout.name
+      end
+
+      it 'resolves a content template substitution before creating the message notification' do
+        @al.update!(notes: @content.name, current_user: @user)
+
+        notification = create_notification_for_templates(
+          template_name_config(layout_template: @layout.name, content_template: '{{notes}}')
+        )
+
+        expect(notification.content_template_name).to eq @content.name
+      end
+
+      it 'resolves a conditional content template name before creating the message notification' do
+        @al.update!(notes: @content.name, current_user: @user)
+
+        notification = create_notification_for_templates(
+          template_name_config(layout_template: @layout.name,
+                               content_template: { this: { notes: 'return_value' } })
+        )
+
+        expect(notification.content_template_name).to eq @content.name
+      end
+
+      it 'keeps literal layout and content template names unchanged' do
+        notification = create_notification_for_templates(
+          template_name_config(layout_template: @layout.name, content_template: @content.name)
+        )
+
+        expect(notification.layout_template_name).to eq @layout.name
+        expect(notification.content_template_name).to eq @content.name
+      end
+
+      it 'resolves a content template name for each entry of an array configuration' do
+        @al.update!(notes: @content.name, current_user: @user)
+
+        trigger = SaveTriggers::Notify.new(
+          [
+            template_name_config(layout_template: @layout.name, content_template: @content.name),
+            template_name_config(layout_template: @layout.name, content_template: '{{notes}}')
+          ],
+          @al
+        )
+        allow(trigger).to receive(:queue_job)
+
+        trigger.perform
+
+        expect(@al.save_trigger_results['notify_errors']).to eq [nil, nil]
+        expect(@al.save_trigger_results['notify_messages'].map(&:content_template_name))
+          .to eq [@content.name, @content.name]
+      end
+
+      it 'validates unresolved layout and content names instead of using their expressions' do
+        trigger = SaveTriggers::Notify.new(
+          template_name_config(layout_template: '{{missing_template}}',
+                               content_template: '{{missing_template}}'),
+          @al
+        )
+        allow(trigger).to receive(:queue_job)
+
+        trigger.perform
+
+        expect(@al.save_trigger_results['notify_results']).to eq [false]
+        expect(@al.save_trigger_results['notify_errors'].first).to include("Layout template name can't be blank")
+        expect(@al.save_trigger_results['notify_errors'].first).to include('or content template text must be set')
+        expect(@al.save_trigger_results['notify_errors'].first).not_to include('{{missing_template}}')
+        expect(@al.save_trigger_results['notify_messages']).to be_empty
+      end
     end
 
     it 'passes no_tracker_entry to the notification job and skips tracker history after completion' do

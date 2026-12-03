@@ -28,8 +28,15 @@ class Report < ActiveRecord::Base
   scope :counts, -> { where report_type: 'count' }
   scope :regular, -> { where report_type: 'regular_report' }
   scope :searchable, -> { where(searchable: true).order(position: :asc) }
+  scope :ordered_for_display, -> { reorder(Arel.sql('position ASC NULLS LAST, id ASC')) }
 
-  ReportTypes = %i[count regular_report search].freeze
+  ReportTypes = [
+    ['report', 'report'],
+    ['count', 'count'],
+    ['(deprecated) regular report', 'regular_report'],
+    ['(deprecated) report and list records', 'search']
+  ].map(&:freeze).freeze
+  ReportTypeValues = ReportTypes.map(&:last).freeze
 
   attr_accessor :current_user
 
@@ -231,6 +238,30 @@ class Report < ActiveRecord::Base
     report_options.list_options.get_query_count == true
   end
 
+  #
+  # Return a non-blocking warning for auto-run reports that use the filter previous results tokens.
+  # Auto-runs use default values, so the checkbox is never applied: :filter_previous is not replaced and the report
+  # fails to run, and :ids_filter_previous is bound to NULL.
+  # Only returned at the warnings level, so it does not prevent the report being saved.
+  # @param [Array<Symbol>] levels notice severity levels requested (for example `[:warnings]`)
+  # @return [Array<Hash>] configuration notices
+  def additional_configuration_notices(levels:)
+    return [] unless levels.include?(:warnings) && auto && Reports::PreviousFiltering.sql_uses_filter_previous?(sql)
+
+    [
+      OptionConfigs::ConfigErrors.configuration_notice(
+        config_obj: self,
+        type: :auto_run_filter_previous,
+        name:,
+        resource_name: alt_resource_name,
+        config_def: { 'auto' => true },
+        message: 'Auto-run reports do not apply the filter previous results option. The :filter_previous token ' \
+                 'will cause the report to fail, and :ids_filter_previous will return no rows unless it is used ' \
+                 'with an "is null" check. Remove the tokens, or set auto to false.'
+      )
+    ]
+  end
+
   def gen_short_name
     self.short_name = self.class.gen_short_name(name) if short_name.blank?
   end
@@ -243,8 +274,35 @@ class Report < ActiveRecord::Base
     :report
   end
 
+  def report_type_report?
+    report_type == 'report'
+  end
+
+  def report_type_count?
+    report_type == 'count'
+  end
+
+  def report_type_regular_report?
+    report_type == 'regular_report'
+  end
+
+  def report_type_search?
+    report_type == 'search'
+  end
+
+  def report_type_label
+    self.class::ReportTypes.find { |_label, value| value == report_type }&.first || report_type.to_s.humanize
+  end
+
+  def report_type_glyph
+    return 'glyphicon-record' if report_type_count?
+    return 'glyphicon-list-alt' if report_type_regular_report? || report_type_report?
+
+    'glyphicon-search'
+  end
+
   def returns_master_results_list
-    searchable || report_type == 'search'
+    searchable || report_type_search?
   end
 
   private

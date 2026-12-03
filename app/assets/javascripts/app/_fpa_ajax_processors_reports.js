@@ -107,7 +107,32 @@ _fpa.postprocessors_reports = {
   reports_form: function (block, data) {
     _fpa.report_criteria.reports_form(block, data);
   },
+  // Show the report SQL in a read-only SQL editor. It is set up as the results render, and refreshed when its
+  // collapsed section is shown, because CodeMirror cannot measure itself while hidden. Does nothing if CodeMirror is
+  // not loaded (it is only loaded for admins on the user report page).
+  setup_clean_sql: function (block) {
+    if (typeof CodeMirror === 'undefined') return;
+
+    block.find('.clean-sql').not('.clean-sql-formatted').each(function () {
+      var section = $(this);
+      var textarea = section.find('textarea.admin-clean-sql')[0];
+      if (!textarea) return;
+
+      var cm = CodeMirror.fromTextArea(textarea, {
+        mode: 'text/x-sql',
+        readOnly: true,
+        lineNumbers: true,
+        lineWrapping: true,
+        viewportMargin: Infinity
+      });
+      cm.setSize('100%', '20vh');
+      textarea.CodeMirror = cm;
+      section.on('shown.bs.collapse', function () { cm.refresh(); });
+    }).addClass('clean-sql-formatted');
+  },
+
   reports_result: function (block, data) {
+    _fpa.postprocessors_reports.setup_clean_sql(block);
     block.removeClass('use-secure-view-on-links-setup');
     _fpa.form_utils.setup_secure_view_links(block);
     if (data) {
@@ -139,8 +164,41 @@ _fpa.postprocessors_reports = {
       var by_auto_search = (by_auto_search_btn.attr('data-submitted') == 'true');
       by_auto_search_btn.attr('data-submitted', null);
 
+      var report_type_results = block.is('.report-results-block.report-type-report')
+        ? block
+        : block.find('.report-results-block.report-type-report').first();
+      var is_report_type_result = report_type_results.length > 0;
+      var report_type_forms = $();
+      var by_report_type_auto_submit = false;
+      if (is_report_type_result) {
+        var report_type_id = report_type_results.closest('.report-container').attr('data-report-id');
+        report_type_forms = $('form.search_report[data-report-type="report"]');
+        if (report_type_id) {
+          report_type_forms = report_type_forms.filter(function () {
+            return $(this).attr('data-report-id') === report_type_id;
+          });
+        }
+        by_report_type_auto_submit = report_type_forms.first().attr('data-auto-submit') === 'true';
+        report_type_forms.attr('data-auto-submit', 'false');
+      }
+
       var table_cell_types = _fpa.postprocessors_reports.table_cell_types;
-      if (data.count && data.count.count != 0 && !by_auto_search) {
+      if (is_report_type_result) {
+        if (by_report_type_auto_submit) {
+          var control_position = report_type_forms.first().attr('data-report-control-position') || 'go-to-results';
+          _fpa.reports.report_position_buttons(control_position, false);
+        }
+        else if (!report_type_results.hasClass('no_results_scroll') && block.find('.count-only').length === 0) {
+          if (data.count && parseInt(data.count.count, 10) === 0) {
+            _fpa.reports.report_position_buttons('go-to-form');
+          }
+          else {
+            $('.postprocessed-scroll-here').removeClass('postprocessed-scroll-here').addClass('prevent-scroll');
+            _fpa.reports.report_position_buttons('go-to-results');
+          }
+        }
+      }
+      else if (data.count && data.count.count != 0 && !by_auto_search) {
         $('.postprocessed-scroll-here').removeClass('postprocessed-scroll-here').addClass('prevent-scroll');
         _fpa.reports.report_position_buttons('go-to-results');
       }
@@ -169,20 +227,19 @@ _fpa.postprocessors_reports = {
         }).addClass('hover-link');
       }
 
-      for (var t in table_cell_types) {
+      for (let t in table_cell_types) {
         if (table_cell_types.hasOwnProperty(t)) {
-          var table = table_cell_types[t];
+          const table = table_cell_types[t];
 
           if (block.find('td[data-col-table="' + t + '"]').length > 0) {
-            for (var i in table) {
+            for (let i in table) {
 
               if (table.hasOwnProperty(i)) {
 
-                col_types = table_cell_types[t];
-                var idname = col_types[i];
+                const idname = table[i];
                 _fpa.cache.get_definition(i, function () {
-                  var pe = _fpa.cache.fetch(i);
-                  var cells = block.find('td[data-col-table="' + t + '"][data-col-type="' + idname + '"]');
+                  const pe = _fpa.cache.fetch(i);
+                  const cells = block.find('td[data-col-table="' + t + '"][data-col-type="' + idname + '"]');
                   cells.each(function () {
                     var cell = $(this);
                     var d = cell.html();

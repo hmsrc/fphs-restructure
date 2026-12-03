@@ -64,9 +64,9 @@ class Admin
 
       @old_olat = olat
       @active_app_types = if olat
-                            Admin::AppType.active.where(id: olat).reload
+                            Admin::AppType.active.where(id: olat).order(:id).reload
                           else
-                            active.reload
+                            active.order(:id).reload
                           end
     end
 
@@ -467,6 +467,11 @@ class Admin
       end
 
       associated_external_identifiers.each do |object_instance|
+        ces = OptionConfigs::ExtraOptions.all_option_configs_notices(object_instance)
+        res += ces if ces
+      end
+
+      associated_reports.each do |object_instance|
         ces = OptionConfigs::ExtraOptions.all_option_configs_notices(object_instance)
         res += ces if ces
       end

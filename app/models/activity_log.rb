@@ -24,6 +24,11 @@ class ActivityLog < ActiveRecord::Base
 
   MaxLengthViewName = 63
 
+  # Definition saves rotate the shared cache token, so they do not need a whole-cache clear.
+  def clear_rails_cache_on_save?
+    false
+  end
+
   def resource_name
     full_item_types_name
   end
@@ -61,16 +66,23 @@ class ActivityLog < ActiveRecord::Base
     :extra_log_types
   end
 
+  #
+  # Return non-blocking configuration notices for activity log fields starting with
+  # reserved condition selection prefixes and `no_sync_fields` validation issues.
+  # @param [Array<Symbol>] levels notice severity levels requested (for example `[:errors]`)
+  # @return [Array<Hash>] configuration notices
   def additional_configuration_notices(levels:)
-    return [] unless levels.include?(:errors)
-    return [] unless configurations&.dig(:no_sync_fields).present?
+    notices = super
+    return notices unless levels.include?(:errors) && configurations&.dig(:no_sync_fields).present?
 
-    implementation_class.no_sync_fields_configuration_notices
-  rescue StandardError => e
-    [Dynamic::ActivityLogSyncHandler.no_sync_fields_configuration_notice(
-      definition: self,
-      message: "could not be validated: #{e.message}"
-    )]
+    notices + begin
+      implementation_class.no_sync_fields_configuration_notices
+    rescue StandardError => e
+      [Dynamic::ActivityLogSyncHandler.no_sync_fields_configuration_notice(
+        definition: self,
+        message: "could not be validated: #{e.message}"
+      )]
+    end
   end
 
   def human_name
@@ -614,6 +626,8 @@ class ActivityLog < ActiveRecord::Base
         got_model = prevent_regenerate_model
         if got_model
           logger.info "Already defined class #{model_class_name}."
+          # A reused class may still point at a previous definition record id
+          got_model.definition_id = definition_id if got_model.respond_to?(:definition_id=)
           # Re-add the model to the list to pick up new extra log types
           add_model_to_list got_model
           return

@@ -363,7 +363,12 @@
       }
     }
     if (res && sub_key && !sub_key.hash) {
+      var requested_slot_present = Object.prototype.hasOwnProperty.call(res, sub_key);
       res = res[sub_key];
+      if (!requested_slot_present && name === 'template_config' && sub_key !== 'v0' &&
+          this && this.def_version === null) {
+        res = _fpa.state.template_config[key] && _fpa.state.template_config[key].v0;
+      }
       if (!res) {
         console.debug(`fpa_state_item: could not find ${name} ${key} ${sub_key}`);
         return;
@@ -464,7 +469,9 @@
   // Display date in local format, without adjusting the timezone and giving the appearance of changing the day
   Handlebars.registerHelper('local_date', function (date_string, unknown, options) {
     if (date_string === null || date_string === '') return unknown;
-    const startTime = _fpa.utils.DateTime.fromISO(date_string)
+    // Parse in UTC: date-only values (e.g. birth_date) have no timezone, so parsing them in the browser's
+    // zone and converting to UTC moves them to the previous day in zones east of UTC
+    const startTime = _fpa.utils.DateTime.fromISO(date_string, { zone: 'UTC' })
 
     if (!startTime.isValid) {
       if (options.hash.return_string)
@@ -474,7 +481,7 @@
     }
 
     const format = UserPreferences.date_format();
-    return startTime.toUTC().toFormat(format);
+    return startTime.toFormat(format);
   });
 
   Handlebars.registerHelper('and', function (a, b, options) {
@@ -585,13 +592,15 @@
   });
 
 
-  Handlebars.registerHelper('template', function (source) {
-    return Handlebars.compile(source, _fpa.HandlebarsCompileOptions)(this);
+  Handlebars.registerHelper('template', function (source, context) {
+    const is_helper_options = context && context.name === 'template' && context.hash !== undefined;
+    const template_context = is_helper_options ? this : (context || this);
+    return _fpa.substitution.compile_config_string(source)(template_context);
   });
 
 
   Handlebars.registerHelper('compile_template', function (source) {
-    return Handlebars.compile(source, _fpa.HandlebarsCompileOptions);
+    return _fpa.substitution.compile_config_string(source);
   });
 
   Handlebars.registerHelper('run_template', function (template, context) {

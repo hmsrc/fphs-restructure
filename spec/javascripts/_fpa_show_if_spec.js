@@ -1,5 +1,62 @@
+// Purpose: verify show_if evaluation, including substitutions in expected-value arrays and selection-like field names with suffixed selection types.
 //= require app/_fpa_show_if.js
+// Covers show_if rule evaluation and version lookup for unversioned form blocks.
 describe('show_if', function () {
+  it('evaluates a selection-like field and recognizes suffixed selections', function () {
+    var field_def_init = {
+      allow_this_request: {
+        condition: '=',
+        value: true
+      }
+    };
+    var data = { allow_this_request: true };
+
+    expect(_fpa.show_if.methods.calc_conditions(field_def_init, data)).toBe(true);
+
+    field_def_init = { all_2: { field_a: 2 } };
+    data = { field_a: 2 };
+
+    expect(_fpa.show_if.methods.calc_conditions(field_def_init, data)).toBe(true);
+  });
+
+  it('uses the v0 form definition when the block has no definition version', function () {
+    var block = {
+      attr: function (name) {
+        if (name === 'data-item-class') return 'test_type';
+        return undefined;
+      },
+      is: function () {
+        return false;
+      },
+      find: function () {
+        return {
+          first: function () {
+            return {
+              attr: function () {
+                return undefined;
+              }
+            };
+          }
+        };
+      }
+    };
+    var showIfDefinitions = { field_a: {} };
+    var data = {
+      item_type: 'test_type',
+      full_option_type: 'test_type'
+    };
+
+    _fpa.show_if.forms.test_type = { v0: showIfDefinitions };
+    spyOn(_fpa.show_if.methods, 'do_show_items');
+    spyOn(_fpa.show_if.methods, 'handle_post_show_if');
+
+    _fpa.show_if.methods.show_items(block, data, false);
+
+    expect(_fpa.show_if.methods.do_show_items).toHaveBeenCalledWith(
+      block, data, 'test_type', 'test_type', showIfDefinitions
+    );
+  });
+
   it("tests that all specified fields have a value", function () {
 
     var res
@@ -704,4 +761,52 @@ describe('show_if', function () {
   });
 
 
+
+
+  it('substitutes each expected array value independently', function () {
+    const conditions = { selected_value: ['{{expected_value}}', 'another value'] };
+    const data = { selected_value: 'resolved value', expected_value: 'resolved value' };
+
+    expect(_fpa.show_if.methods.calc_conditions(conditions, data)).toBe(true);
+  });
+
+  // Explicit 'in' and '!in' conditions test membership of the field value in the whole value list.
+  it('evaluates explicit in and !in conditions against the full list', function () {
+    const in_def = { all: { field_a: { condition: 'in', value: ['a', 'b'] } } };
+    const not_in_def = { all: { field_a: { condition: '!in', value: ['a', 'b'] } } };
+
+    expect(_fpa.show_if.methods.calc_conditions(in_def, { field_a: 'a' })).toBe(true);
+    expect(_fpa.show_if.methods.calc_conditions(in_def, { field_a: 'c' })).toBe(false);
+    expect(_fpa.show_if.methods.calc_conditions(not_in_def, { field_a: 'a' })).toBe(false);
+    expect(_fpa.show_if.methods.calc_conditions(not_in_def, { field_a: 'c' })).toBe(true);
+  });
+
+  it('evaluates explicit in conditions for a multi-value field', function () {
+    const in_def = { all: { field_a: { condition: 'in', value: ['a', 'b'] } } };
+
+    expect(_fpa.show_if.methods.calc_conditions(in_def, { field_a: ['c', 'b'] })).toBe(true);
+    expect(_fpa.show_if.methods.calc_conditions(in_def, { field_a: ['c', 'd'] })).toBe(false);
+  });
+
+  // Explicit 'includes' and '!includes' conditions test text containment of the expected value.
+  it('evaluates explicit includes and !includes conditions as text containment', function () {
+    const includes_def = { all: { field_a: { condition: 'includes', value: 'b' } } };
+    const not_includes_def = { all: { field_a: { condition: '!includes', value: 'b' } } };
+
+    expect(_fpa.show_if.methods.calc_conditions(includes_def, { field_a: 'abc' })).toBe(true);
+    expect(_fpa.show_if.methods.calc_conditions(includes_def, { field_a: 'xyz' })).toBe(false);
+    expect(_fpa.show_if.methods.calc_conditions(not_includes_def, { field_a: 'abc' })).toBe(false);
+    expect(_fpa.show_if.methods.calc_conditions(not_includes_def, { field_a: 'xyz' })).toBe(true);
+  });
+
+  it('treats a missing or boolean field value safely for explicit includes conditions', function () {
+    const includes_def = { all: { field_a: { condition: 'includes', value: 'tru' } } };
+    const not_includes_def = { all: { field_a: { condition: '!includes', value: 'tru' } } };
+
+    expect(_fpa.show_if.methods.calc_conditions(includes_def, { field_a: null })).toBe(false);
+    expect(_fpa.show_if.methods.calc_conditions(not_includes_def, { field_a: null })).toBe(true);
+    expect(_fpa.show_if.methods.calc_conditions(includes_def, { field_a: true })).toBe(true);
+  });
+
 });
+

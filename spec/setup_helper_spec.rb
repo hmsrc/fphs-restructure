@@ -8,7 +8,7 @@ RSpec.describe SetupHelper do
   describe 'lazy app definitions' do
     it 'registers only imported app schemas, not shared suite schemas' do
       expect(described_class::LAZY_APP_SCHEMAS).to contain_exactly(
-        'play_ipa', 'sample_tracking', 'study_info', 'study_rec'
+        'biodata', 'play_ipa', 'sample_tracking', 'study_info', 'study_rec'
       )
     end
 
@@ -169,6 +169,59 @@ RSpec.describe SetupHelper do
 
         expect(Dir).to exist(containers_directory)
       end
+    end
+  end
+
+  describe '.raise_if_stale_instance_variables!' do
+    let(:stub_name) { 'SetupHelperStaleCheckStub' }
+    let(:context) { Object.new }
+
+    before { Object.const_set(stub_name, Class.new) }
+
+    after { Object.send(:remove_const, stub_name) if Object.const_defined?(stub_name, false) }
+
+    # Replace the constant with a new class, as a reload would, leaving existing objects of the old class stale
+    def reload_stub_class
+      Object.send(:remove_const, stub_name)
+      Object.const_set(stub_name, Class.new)
+    end
+
+    it 'reports an instance variable holding an object of a reloaded class' do
+      context.instance_variable_set(:@stub, Object.const_get(stub_name).new)
+      reload_stub_class
+
+      expect(Rails.logger).to receive(:error).with(/@stub/)
+      expect { described_class.raise_if_stale_instance_variables!([:@stub], context) }
+        .to output(/STALE INSTANCE VARIABLE.*@stub/).to_stdout
+    end
+
+    it 'reports stale variables after one that holds a current class' do
+      context.instance_variable_set(:@current, 'current')
+      context.instance_variable_set(:@stale, Object.const_get(stub_name).new)
+      reload_stub_class
+
+      expect(Rails.logger).to receive(:error).with(/@stale/)
+      expect { described_class.raise_if_stale_instance_variables!(%i[@current @stale], context) }
+        .to output(/@stale/).to_stdout
+    end
+
+    it 'reports when the class constant has been removed' do
+      context.instance_variable_set(:@stub, Object.const_get(stub_name).new)
+      Object.send(:remove_const, stub_name)
+
+      expect(Rails.logger).to receive(:error).with(/@stub/)
+      expect { described_class.raise_if_stale_instance_variables!([:@stub], context) }
+        .to output(/@stub/).to_stdout
+    end
+
+    it 'does not report current classes, nil or class objects' do
+      context.instance_variable_set(:@text, 'text')
+      context.instance_variable_set(:@nothing, nil)
+      context.instance_variable_set(:@klass, String)
+
+      expect(Rails.logger).not_to receive(:error)
+      expect { described_class.raise_if_stale_instance_variables!(%i[@text @nothing @klass], context) }
+        .not_to output.to_stdout
     end
   end
 

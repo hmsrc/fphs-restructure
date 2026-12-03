@@ -63,6 +63,14 @@ using 3 curly braces is used to avoid the result being cast to a String.
 This returns a Hash or Object, which may be stored as raw data in a database JSON field for example.
 Parts of the full data tree may be extracted and stored in this way.
 
+## Background trigger context
+
+A background trigger can explicitly pass selected foreground values using its `with:` mapping.
+Within that background job, read them from `background_context`, for example
+`{{background_context.loop_value}}` or `{{background_context.payload.status}}`. Use triple
+braces in `with:` when a Hash, array, date, time, or record must retain its original type.
+See [background triggers](save_trigger_background.md) for serialization limits and caveats.
+
 ## Specifying item in an array
 
 When working with object or array fields, or the result of `json_parse` or `yaml_parse`, the following
@@ -150,6 +158,13 @@ When working with an association, pick a specific element:
 - `\{\{association.last\}\}`
 - `\{\{association.<number>}\}` - zero based index
 
+For a condition that compares one record field with a field from the latest record of another
+resource on the same master, optionally filtered by that record's attributes, use the explicit
+[`associated_with` field comparison syntax](conditions_record_sources.md#comparing-fields-with-the-latest-related-record).
+Its filter values are literals, not `{{}}` substitutions. A substitution such as
+`{{association.first.attribute}}` follows the association's ordering, which may not be the most
+recent record.
+
 ### Other related items
 
 Special names, which are not actual associations but work like them are:
@@ -173,9 +188,44 @@ Note the primary name is singular, so don't use:
 
 `activity_log__player_contacts__step_1`
 
-### Common substitutions
+### Client-side substitutions
+
+The browser prepares substitutions through the same ReStructure syntax used by server-side
+substitutions. This syntax is supported in configured `caption`/`header_caption`, `button_label`,
+`extra_class`, `edit_button_href`, `custom_block_attrs`, `caption_before`, and `show_if` values.
+Handlebars helper expressions and subexpressions (for example `{{uppercase name}}` or
+`{{#if (eq status "active")}}`) are not supported in these configuration keys. Use the ReStructure
+`::formatter`, `{{#if ...}}`, and `{{#is ... 'operator' ...}}` syntax instead.
+
+Missing tags in admin-configured strings (`caption`/`header_caption`, `button_label`, `extra_class`,
+`edit_button_href`, and `custom_block_attrs`) render as blank. Substituted values in these strings
+are HTML-escaped. Generated output from deliberate HTML tags such as `glyphicon_*` and
+`embedded_report_*` is left as HTML. This escaping behavior does not alter `caption_before` or
+`show_if` substitution behavior.
+
+The client-side data includes the current record fields plus these shared values:
+
+- `now` — current date/time in UTC ISO format
+- `current_user`, `current_user_id`, `current_user_email`, and `current_user_roles`
+- `user_preference` — retained as the current user's preference for front-end compatibility
+- `current_user_preference` — the portable name for the current user's preference, matching the
+  backend meaning of this tag
+- `base_url`, `environment_name`, `admin_email`, `default_logo`, `user_session_timeout`, and
+  `allow_users_to_register`
+
+On the backend, `user_preference` means the preference of the record's item user; the backend tag
+`current_user_preference` means the preference of the user interacting with the record. The
+front-end `user_preference` name continues to mean the current user's preference so existing
+browser templates remain compatible. Password settings, invitation codes, and other sensitive
+server constants are not exposed to the browser.
+
+## Common substitutions
 
 In addition to the attributes within the current record, the following are available in most circumstances:
+
+- Current date and time: `\{\{now\}\}`
+  - Use `\{\{now::date\}\}` to display the current date or
+    `\{\{now::date_time\}\}` to display the current date and time using the user's formatting preferences.
 
 - User the item was created by:
   - created_by_user
@@ -223,7 +273,7 @@ In addition to the attributes within the current record, the following are avail
   - definition_item_type_name
   - default_embed_resource_name
 
-### Server constants
+### Server constants (server-side substitutions)
 
 - `\{\{base_url\}\}`
 - `\{\{admin_email\}\}`
@@ -346,6 +396,10 @@ Use the following structure `\{\{some_attribute::formatter\}\}`, where formatter
   - Example: `December 25, 2023` → `2023-12-25`
 - **iso8601_datetime** - Formats date/time in ISO 8601 format (YYYY-MM-DDTHH:MM:SS+00:00)
   - Example: `2023-12-25 14:30:45 UTC` → `2023-12-25T14:30:45+00:00`
+
+**Date-only fields in banners and headers:** Use the `date` formatter for date-only fields such as `birth_date` and `death_date`, for example in a master record title or prefix configured with `\{\{birth_date::date\}\}`. This shows the stored day unchanged, as the record itself does.
+
+Avoid the `date_time` formatters for date-only values. `date_time` converts the value to UTC, which can show the previous day for users whose browser is ahead of UTC. `date_time_with_zone` and `date_time_show_zone` keep the day but add a midnight time, such as `05/03/1980 12:00 am`, which is not wanted for a date of birth.
 
 ### Array processing
 
