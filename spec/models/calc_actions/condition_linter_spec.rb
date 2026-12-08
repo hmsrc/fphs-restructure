@@ -1,14 +1,14 @@
 # frozen_string_literal: true
 
 # Verifies that CalcActions::ConditionLinter reports problems that would otherwise only fail at runtime,
-# and that valid configurations (including those documented in the conditions reference) produce no notices.
+# including empty table blocks, and that valid configurations produce no notices.
 # Each check has valid and invalid examples, including latest-record field references. Notices are { path:, message: } warnings.
 require 'rails_helper'
 
 RSpec.describe CalcActions::ConditionLinter, type: :model do
-  def lint(condition, mode: :condition, model_class: Master, implied_no_masters: false)
+  def lint(condition, mode: :condition, model_class: Master, implied_no_masters: false, perspective: false)
     described_class.new(condition:, path: 'options.default.showable_if', model_class:, mode:,
-                        implied_no_masters:).lint
+                        implied_no_masters:, perspective:).lint
   end
 
   # The offending path or message must name the problem, so administrators can find it
@@ -142,9 +142,94 @@ RSpec.describe CalcActions::ConditionLinter, type: :model do
     end
   end
 
+  describe 'empty table blocks' do
+    it 'flags an empty joined table in condition and value modes' do
+      condition = { all: { addresses: {} } }
+
+      expect_notice(condition, mentioning: 'addresses')
+      expect_notice(condition, mentioning: 'addresses', mode: :value)
+      expect(lint(condition).pluck(:message).join)
+        .to include('has no field conditions', 'add conditions or remove it')
+    end
+
+    it 'flags an empty table even when no_masters would otherwise use another table as its base' do
+      expect_notice({ all: { no_masters: {}, addresses: {}, player_contacts: { data: 'x' } } },
+                    mentioning: 'addresses', mode: :value)
+    end
+
+    it 'flags empty masters when it is the no_masters base' do
+      expect_notice({ all: { no_masters: {}, masters: {} } }, mentioning: 'needs a table', mode: :value)
+    end
+
+    it 'flags masters with only invalid_error_message when it is the no_masters base' do
+      expect_notice({ all: { no_masters: {}, masters: { invalid_error_message: 'x' } } },
+                    mentioning: 'needs a table', mode: :value)
+    end
+
+    it 'keeps empty masters clean when another table is the no_masters base' do
+      expect_clean({ all: { no_masters: {}, masters: {}, addresses: { city: 'portland' } } })
+    end
+
+    it 'flags a table whose only key is invalid_error_message' do
+      expect_notice({ all: { addresses: { invalid_error_message: 'x' } } }, mentioning: 'addresses')
+    end
+
+    it 'keeps an unrestricted masters scope clean when no_masters is absent' do
+      expect_clean({ all: { masters: {} } })
+    end
+
+    it 'keeps masters and non-empty joined tables clean' do
+      expect_clean({ all: { masters: {}, addresses: { city: 'portland' } } })
+    end
+
+    it 'flags an empty users table because it is a query source' do
+      expect_notice({ all: { users: {} } }, mentioning: 'users')
+    end
+
+    it 'leaves empty non-join sources alone' do
+      expect_clean({ all: { this: {}, user: {} } })
+    end
+  end
+
   describe 'no_masters base table' do
+    def redcap_survey_record_class
+      Class.new do
+        def self.attribute_names = %w[redcap_survey_identifier]
+      end
+    end
+
+    def redcap_survey_masters_condition
+      { all: { no_masters: {}, masters: { msid: { this: 'redcap_survey_identifier' }, id: 'return_value' } } }
+    end
+
     it 'accepts a known resource as the base table' do
       expect_clean({ all: { no_masters: {}, addresses: { city: 'portland' } } })
+    end
+
+    # At runtime masters is kept as a join table, and no_masters makes it the base table (Master.all)
+    it 'accepts masters as the base table when it is listed after no_masters' do
+      expect_clean({ all: { no_masters: {}, masters: { msid: 'x', id: 'return_value' } } })
+    end
+
+    # The record being linted holds redcap_survey_identifier, as in a Redcap dynamic model
+    it 'accepts masters as the base table in a condition with a this reference' do
+      expect_clean(redcap_survey_masters_condition, model_class: redcap_survey_record_class)
+    end
+
+    it 'accepts masters as the base table in a value configuration with a this reference' do
+      expect_clean(redcap_survey_masters_condition, mode: :value, model_class: redcap_survey_record_class)
+    end
+
+    # A perspective returns activity log ids from its base table, so masters can not be its base
+    it 'rejects masters as the base table of a perspective' do
+      expect_notice({ no_masters: {}, masters: { msid: 'x', id: 'return_value' } },
+                    mentioning: 'needs a table', mode: :value, perspective: true)
+    end
+
+    it 'describes a perspective without a resource base, when no_masters was implied by the perspective' do
+      expect_notice({ no_masters: {}, masters: { msid: 'x', id: 'return_value' } },
+                    mentioning: 'a perspective conditional_calculation needs a resource',
+                    mode: :value, implied_no_masters: true, perspective: true)
     end
 
     it 'rejects a scalar comparison to a resource that is not a master association' do
@@ -457,7 +542,7 @@ RSpec.describe CalcActions::ConditionLinter, type: :model do
 
     it 'rejects an ids_referencing from block that does not return all results' do
       from = { addresses: { city: 'x' } }
-      expect_notice({ all: { addresses: { id: { ids_referencing: { target: { addresses: {} }, from: } } } } },
+      expect_notice({ all: { addresses: { id: { ids_referencing: { target: { addresses: { city: 'x' } }, from: } } } } },
                     mentioning: 'return_all_results')
     end
   end
