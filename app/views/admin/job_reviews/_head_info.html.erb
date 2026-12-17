@@ -12,6 +12,9 @@
           <li><%= link_to job.id, admin_job_reviews_path(filter: { id: job.id }) %></li>
         <% end %>
       </ul>
+      <%= link_to 'locked and not failed jobs',
+                  admin_job_reviews_path(filter: { locked: 'true', failed: 'false' }),
+                  class: 'btn btn-default' %>
     </div>
   </div>
 </div>
