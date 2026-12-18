@@ -82,6 +82,17 @@ RSpec.describe Admin::ServerInfoController, type: :controller do
     expect(panel_text).to include('worker-b', '1 worker', '2345', 'urgent')
   end
 
+  it 'shows all queues for a worker that is not restricted to named queues' do
+    DelayedJobProcesses.register(
+      worker_id: 'worker-any', hostname: 'worker-any', pid: 3456, queues: [], started_at: Time.current
+    )
+
+    get :index
+
+    row = response.parsed_body.at_css('#collapse-delayed-job table tbody tr')
+    expect(row.css('td')[1].text.strip).to eq('all queues')
+  end
+
   it 'offers a restart button under the workers count' do
     get :index
 

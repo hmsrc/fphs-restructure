@@ -302,7 +302,7 @@
                   <% process[:workers].each do |worker| %>
                     <tr>
                       <td><%= worker['pid'] %></td>
-                      <td><%= Array(worker['queues']).join(', ') %></td>
+                      <td><%= Array(worker['queues']).join(', ').presence || 'all queues' %></td>
                       <td><%= worker['started_at'] %></td>
                     </tr>
                   <% end %>
