@@ -9,14 +9,6 @@ RSpec.describe Admin::ServerInfoController, type: :controller do
 
   before_each_login_admin
 
-  before do
-    DelayedJobProcesses.store = DelayedJobProcesses::MemcachedStore.new(
-      cache: ActiveSupport::Cache::MemoryStore.new
-    )
-  end
-
-  after { DelayedJobProcesses.reset_store! }
-
   def create_delayed_job(attributes = {})
     Delayed::Job.create!(
       {
@@ -111,7 +103,7 @@ RSpec.describe Admin::ServerInfoController, type: :controller do
   end
 
   it 'still renders the server info page when worker reporting fails' do
-    allow(DelayedJobProcesses).to receive(:store).and_raise(StandardError, 'cache unavailable')
+    allow(DelayedJobProcess).to receive(:where).and_raise(ActiveRecord::StatementInvalid, 'database unavailable')
 
     get :index
 
