@@ -270,12 +270,23 @@
       <div id="collapse-delayed-job" class="panel-collapse collapse" role="tabpanel" aria-labelledby="heading-delayed-job">
         <div class="panel-body">
           <h4>Queue Summary</h4>
-          <%= render partial: 'admin/job_reviews/queue_summary', locals: { summary: @delayed_job_summary } %>
+          <%= render partial: 'admin/job_reviews/queue_summary', locals: { summary: @delayed_job_summary, link_queue_length: true } %>
+
+          <h4>Locked Jobs</h4>
+          <% if @delayed_job_summary[:locked_jobs].any? %>
+            <ul>
+              <% @delayed_job_summary[:locked_jobs].each do |job| %>
+                <li>
+                  <%= link_to job[:id], admin_job_reviews_path(filter: { id: job[:id] }) %>
+                  — running for <%= time_ago_in_words(job[:locked_at]) %>
+                </li>
+              <% end %>
+            </ul>
+          <% else %>
+            <p class="text-muted">No locked jobs</p>
+          <% end %>
 
           <h4>Workers Available: <%= @delayed_job_summary[:worker_count] %></h4>
-          <%= form_tag(admin_app_types_restart_delayed_job_url, remote: true, id: 'form-restart-dj-delayed-job') do %>
-            <%= submit_tag "Restart DelayedJob" %>
-          <% end %>
           <% if @delayed_job_summary[:workers_by_hostname].any? %>
             <% @delayed_job_summary[:workers_by_hostname].each do |process| %>
               <h5><%= process[:hostname].presence || 'Unknown hostname' %> (<%= pluralize(process[:count], 'worker') %>)</h5>
@@ -302,20 +313,9 @@
             <p class="text-muted">No live workers registered</p>
           <% end %>
 
-          <h4>Locked Jobs</h4>
-          <% if @delayed_job_summary[:locked_jobs].any? %>
-            <ul>
-              <% @delayed_job_summary[:locked_jobs].each do |job| %>
-                <li>
-                  <%= link_to job[:id], admin_job_reviews_path(filter: { id: job[:id] }) %>
-                  — running for <%= time_ago_in_words(job[:locked_at]) %>
-                </li>
-              <% end %>
-            </ul>
-          <% else %>
-            <p class="text-muted">No locked jobs</p>
+          <%= form_tag(admin_app_types_restart_delayed_job_url, remote: true, id: 'form-restart-dj-delayed-job') do %>
+            <%= submit_tag "Restart DelayedJob" %>
           <% end %>
-          <p><%= link_to 'View all jobs', admin_job_reviews_path %></p>
         </div>
       </div>
     </div>

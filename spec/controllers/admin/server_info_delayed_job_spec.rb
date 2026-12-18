@@ -48,7 +48,8 @@ RSpec.describe Admin::ServerInfoController, type: :controller do
     expect(counts).to include(
       [expected_failed_count.to_s, admin_job_reviews_path(filter: { failed: 'true' })],
       [expected_pending_count.to_s, admin_job_reviews_path(filter: { failed: 'false', locked: 'false' })],
-      [expected_locked_count.to_s, admin_job_reviews_path(filter: { failed: 'false', locked: 'true' })]
+      [expected_locked_count.to_s, admin_job_reviews_path(filter: { failed: 'false', locked: 'true' })],
+      [expected_queue_length.to_s, admin_job_reviews_path]
     )
     job_links = panel.css('a').map { |link| [link['href'], link.text] }
     expect(job_links).to include([admin_job_reviews_path(filter: { id: active_job.id }), active_job.id.to_s])
