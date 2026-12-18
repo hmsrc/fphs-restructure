@@ -206,11 +206,9 @@ RSpec.describe Admin::JobReviewsController, type: :controller do
 
       expect(response).to be_successful
       document = response.parsed_body
-      link = document.css('a').find { |anchor| anchor.text.include?('locked and not failed') }
+      link = document.css('.job-review-summary__counts a').map { |anchor| Rack::Utils.parse_nested_query(URI(anchor['href']).query).fetch('filter', {}) }
 
-      expect(link).to be_present
-      filter = Rack::Utils.parse_nested_query(URI(link['href']).query).fetch('filter')
-      expect(filter).to include('locked' => 'true', 'failed' => 'false')
+      expect(link).to include(hash_including('locked' => 'true', 'failed' => 'false'))
     end
   end
 end

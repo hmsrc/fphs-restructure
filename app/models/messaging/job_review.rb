@@ -17,7 +17,7 @@ module Messaging
         queue_length: count,
         failed_count: all_failed.count,
         pending_count: where(failed_at: nil, locked_at: nil).count,
-        locked_not_failed_jobs: where.not(locked_at: nil).where(failed_at: nil)
+        locked_count: where.not(locked_at: nil).where(failed_at: nil).count
       }
     end
 

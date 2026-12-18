@@ -30,12 +30,24 @@ describe 'admin job reviews summary panel', js: true, driver: $browser_driver do
     visit '/admin/job_reviews'
     finish_page_loading
 
-    within '.job-review-summary__locked-jobs' do
-      click_link locked_job.id.to_s
+    within '.job-review-summary__counts' do
+      find(:link, href: admin_job_reviews_path(filter: { failed: 'false', locked: 'true' })).click
     end
     finish_page_loading
 
     expect(page).to have_css("#admin-item-#{locked_job.id}", wait: 10)
     expect(page).not_to have_css("#admin-item-#{other_job.id}")
+  end
+
+  it 'opens the delayed job section on the server info page from the summary' do
+    admin_sign_in_with_2fa
+    visit '/admin/job_reviews'
+    finish_page_loading
+
+    click_link 'Delayed job status on the server info page'
+    finish_page_loading
+
+    expect(page).to have_css('#collapse-delayed-job.in', wait: 10)
+    expect(page).to have_content('Workers Available')
   end
 end
