@@ -1,0 +1,10 @@
+<dl class="dl-horizontal job-review-summary__counts">
+  <dt>Queue length</dt>
+  <dd><%= summary[:queue_length] %></dd>
+  <dt>Failed</dt>
+  <dd><%= link_to summary[:failed_count].to_s, admin_job_reviews_path(filter: { failed: 'true' }) %></dd>
+  <dt>Pending</dt>
+  <dd><%= link_to summary[:pending_count].to_s, admin_job_reviews_path(filter: { failed: 'false', locked: 'false' }) %></dd>
+  <dt>Locked (not failed)</dt>
+  <dd><%= link_to summary[:locked_count].to_s, admin_job_reviews_path(filter: { failed: 'false', locked: 'true' }) %></dd>
+</dl>

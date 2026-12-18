@@ -270,11 +270,12 @@
       <div id="collapse-delayed-job" class="panel-collapse collapse" role="tabpanel" aria-labelledby="heading-delayed-job">
         <div class="panel-body">
           <h4>Queue Summary</h4>
-          <p>Queue length: <%= @delayed_job_summary[:queue_length] %></p>
-          <p>Failed jobs: <%= @delayed_job_summary[:failed_count] %></p>
-          <p>Pending jobs: <%= @delayed_job_summary[:pending_count] %></p>
+          <%= render partial: 'admin/job_reviews/queue_summary', locals: { summary: @delayed_job_summary } %>
 
           <h4>Workers Available: <%= @delayed_job_summary[:worker_count] %></h4>
+          <%= form_tag(admin_app_types_restart_delayed_job_url, remote: true, id: 'form-restart-dj-delayed-job') do %>
+            <%= submit_tag "Restart DelayedJob" %>
+          <% end %>
           <% if @delayed_job_summary[:workers_by_hostname].any? %>
             <% @delayed_job_summary[:workers_by_hostname].each do |process| %>
               <h5><%= process[:hostname].presence || 'Unknown hostname' %> (<%= pluralize(process[:count], 'worker') %>)</h5>

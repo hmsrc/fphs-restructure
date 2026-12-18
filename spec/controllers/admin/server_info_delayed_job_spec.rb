@@ -30,6 +30,7 @@ RSpec.describe Admin::ServerInfoController, type: :controller do
     expected_queue_length = Delayed::Job.count + 4
     expected_failed_count = Delayed::Job.where.not(failed_at: nil).count + 2
     expected_pending_count = Delayed::Job.where(failed_at: nil, locked_at: nil).count + 1
+    expected_locked_count = Delayed::Job.where(failed_at: nil).where.not(locked_at: nil).count + 1
     unlocked_job = create_delayed_job
     failed_job = create_delayed_job(failed_at: Time.current)
     active_job = create_delayed_job(locked_at: 2.minutes.ago)
@@ -42,9 +43,13 @@ RSpec.describe Admin::ServerInfoController, type: :controller do
     panel = response.parsed_body.at_css('#collapse-delayed-job')
     panel_text = panel.text.squish
 
-    expect(panel_text).to include("Queue length: #{expected_queue_length}")
-    expect(panel_text).to include("Failed jobs: #{expected_failed_count}")
-    expect(panel_text).to include("Pending jobs: #{expected_pending_count}")
+    expect(panel_text).to include("Queue length #{expected_queue_length}")
+    counts = panel.css('.job-review-summary__counts a').map { |link| [link.text, link['href']] }
+    expect(counts).to include(
+      [expected_failed_count.to_s, admin_job_reviews_path(filter: { failed: 'true' })],
+      [expected_pending_count.to_s, admin_job_reviews_path(filter: { failed: 'false', locked: 'false' })],
+      [expected_locked_count.to_s, admin_job_reviews_path(filter: { failed: 'false', locked: 'true' })]
+    )
     job_links = panel.css('a').map { |link| [link['href'], link.text] }
     expect(job_links).to include([admin_job_reviews_path(filter: { id: active_job.id }), active_job.id.to_s])
     expect(job_links.map(&:first)).not_to include(
@@ -74,6 +79,15 @@ RSpec.describe Admin::ServerInfoController, type: :controller do
     expect(panel_text).to include('Workers Available: 3')
     expect(panel_text).to include('worker-a', '2 workers', '1234', '1235', 'default, urgent', started_at.strftime('%Y-%m-%d %H:%M:%S'))
     expect(panel_text).to include('worker-b', '1 worker', '2345', 'urgent')
+  end
+
+  it 'offers a restart button under the workers count' do
+    get :index
+
+    form = response.parsed_body.at_css('#collapse-delayed-job form#form-restart-dj-delayed-job')
+    expect(form).to be_present
+    expect(URI(form['action']).path).to eq(admin_app_types_restart_delayed_job_path)
+    expect(form.at_css('input[type="submit"]')['value']).to eq('Restart DelayedJob')
   end
 
   it 'keeps the delayed job panel collapsed and links back to all jobs' do

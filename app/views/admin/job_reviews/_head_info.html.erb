@@ -3,16 +3,7 @@
   <div class="row">
     <div class="col-md-12 admin-head-block job-review-summary">
       <h4>Queue Summary</h4>
-      <dl class="dl-horizontal job-review-summary__counts">
-        <dt>Queue length</dt>
-        <dd><%= job_summary[:queue_length] %></dd>
-        <dt>Failed</dt>
-        <dd><%= link_to job_summary[:failed_count].to_s, admin_job_reviews_path(filter: { failed: 'true' }) %></dd>
-        <dt>Pending</dt>
-        <dd><%= link_to job_summary[:pending_count].to_s, admin_job_reviews_path(filter: { failed: 'false', locked: 'false' }) %></dd>
-        <dt>Locked (not failed)</dt>
-        <dd><%= link_to job_summary[:locked_count].to_s, admin_job_reviews_path(filter: { failed: 'false', locked: 'true' }) %></dd>
-      </dl>
+      <%= render partial: 'admin/job_reviews/queue_summary', locals: { summary: job_summary } %>
       <p class="job-review-summary__server-info">
         <%= link_to 'Delayed job status on the server info page', "#{admin_server_info_index_path}#collapse-delayed-job" %>
       </p>
