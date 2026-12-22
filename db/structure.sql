@@ -7759,6 +7759,33 @@ $_$;
 
 
 --
+-- Name: activity_logs; Type: TABLE; Schema: ml_app; Owner: -
+--
+
+CREATE TABLE ml_app.activity_logs (
+    id integer NOT NULL,
+    name character varying,
+    item_type character varying,
+    rec_type character varying,
+    admin_id integer,
+    disabled boolean,
+    created_at timestamp without time zone NOT NULL,
+    updated_at timestamp without time zone NOT NULL,
+    action_when_attribute character varying,
+    field_list character varying,
+    blank_log_field_list character varying,
+    blank_log_name character varying,
+    extra_log_types character varying,
+    hide_item_list_panel boolean,
+    main_log_name character varying,
+    process_name character varying,
+    table_name character varying,
+    category character varying,
+    schema_name character varying
+);
+
+
+--
 -- Name: model_references; Type: TABLE; Schema: ml_app; Owner: -
 --
 
@@ -7778,6 +7805,23 @@ CREATE TABLE ml_app.model_references (
 
 
 --
+-- Name: nfs_store_containers; Type: TABLE; Schema: ml_app; Owner: -
+--
+
+CREATE TABLE ml_app.nfs_store_containers (
+    id integer NOT NULL,
+    name character varying,
+    user_id integer,
+    app_type_id integer,
+    nfs_store_container_id integer,
+    master_id integer,
+    created_at timestamp without time zone,
+    updated_at timestamp without time zone,
+    created_by_user_id bigint
+);
+
+
+--
 -- Name: masters; Type: TABLE; Schema: ml_app; Owner: -
 --
 
@@ -7791,23 +7835,6 @@ CREATE TABLE ml_app.masters (
     updated_at timestamp without time zone,
     user_id integer,
     contact_id integer,
-    created_by_user_id bigint
-);
-
-
---
--- Name: nfs_store_containers; Type: TABLE; Schema: ml_app; Owner: -
---
-
-CREATE TABLE ml_app.nfs_store_containers (
-    id integer NOT NULL,
-    name character varying,
-    user_id integer,
-    app_type_id integer,
-    nfs_store_container_id integer,
-    master_id integer,
-    created_at timestamp without time zone,
-    updated_at timestamp without time zone,
     created_by_user_id bigint
 );
 
@@ -7844,33 +7871,6 @@ CREATE TABLE ml_app.scantrons (
     user_id integer,
     created_at timestamp without time zone NOT NULL,
     updated_at timestamp without time zone NOT NULL
-);
-
-
---
--- Name: activity_logs; Type: TABLE; Schema: ml_app; Owner: -
---
-
-CREATE TABLE ml_app.activity_logs (
-    id integer NOT NULL,
-    name character varying,
-    item_type character varying,
-    rec_type character varying,
-    admin_id integer,
-    disabled boolean,
-    created_at timestamp without time zone NOT NULL,
-    updated_at timestamp without time zone NOT NULL,
-    action_when_attribute character varying,
-    field_list character varying,
-    blank_log_field_list character varying,
-    blank_log_name character varying,
-    extra_log_types character varying,
-    hide_item_list_panel boolean,
-    main_log_name character varying,
-    process_name character varying,
-    table_name character varying,
-    category character varying,
-    schema_name character varying
 );
 
 
@@ -9070,35 +9070,6 @@ CREATE SEQUENCE ml_app.delayed_job_processes_id_seq
 --
 
 ALTER SEQUENCE ml_app.delayed_job_processes_id_seq OWNED BY ml_app.delayed_job_processes.id;
-
-
---
--- Name: delayed_job_processes id; Type: DEFAULT; Schema: ml_app; Owner: -
---
-
-ALTER TABLE ONLY ml_app.delayed_job_processes ALTER COLUMN id SET DEFAULT nextval('ml_app.delayed_job_processes_id_seq'::regclass);
-
-
---
--- Name: delayed_job_processes delayed_job_processes_pkey; Type: CONSTRAINT; Schema: ml_app; Owner: -
---
-
-ALTER TABLE ONLY ml_app.delayed_job_processes
-    ADD CONSTRAINT delayed_job_processes_pkey PRIMARY KEY (id);
-
-
---
--- Name: index_delayed_job_processes_on_last_heartbeat_at; Type: INDEX; Schema: ml_app; Owner: -
---
-
-CREATE INDEX index_delayed_job_processes_on_last_heartbeat_at ON ml_app.delayed_job_processes USING btree (last_heartbeat_at);
-
-
---
--- Name: index_delayed_job_processes_on_worker_id; Type: INDEX; Schema: ml_app; Owner: -
---
-
-CREATE UNIQUE INDEX index_delayed_job_processes_on_worker_id ON ml_app.delayed_job_processes USING btree (worker_id);
 
 
 --
@@ -15447,6 +15418,13 @@ ALTER TABLE ONLY ml_app.config_library_history ALTER COLUMN id SET DEFAULT nextv
 
 
 --
+-- Name: delayed_job_processes id; Type: DEFAULT; Schema: ml_app; Owner: -
+--
+
+ALTER TABLE ONLY ml_app.delayed_job_processes ALTER COLUMN id SET DEFAULT nextval('ml_app.delayed_job_processes_id_seq'::regclass);
+
+
+--
 -- Name: delayed_jobs id; Type: DEFAULT; Schema: ml_app; Owner: -
 --
 
@@ -16552,6 +16530,14 @@ ALTER TABLE ONLY ml_app.config_libraries
 
 ALTER TABLE ONLY ml_app.config_library_history
     ADD CONSTRAINT config_library_history_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: delayed_job_processes delayed_job_processes_pkey; Type: CONSTRAINT; Schema: ml_app; Owner: -
+--
+
+ALTER TABLE ONLY ml_app.delayed_job_processes
+    ADD CONSTRAINT delayed_job_processes_pkey PRIMARY KEY (id);
 
 
 --
@@ -18034,6 +18020,20 @@ CREATE INDEX index_config_library_history_on_admin_id ON ml_app.config_library_h
 --
 
 CREATE INDEX index_config_library_history_on_config_library_id ON ml_app.config_library_history USING btree (config_library_id);
+
+
+--
+-- Name: index_delayed_job_processes_on_last_heartbeat_at; Type: INDEX; Schema: ml_app; Owner: -
+--
+
+CREATE INDEX index_delayed_job_processes_on_last_heartbeat_at ON ml_app.delayed_job_processes USING btree (last_heartbeat_at);
+
+
+--
+-- Name: index_delayed_job_processes_on_worker_id; Type: INDEX; Schema: ml_app; Owner: -
+--
+
+CREATE UNIQUE INDEX index_delayed_job_processes_on_worker_id ON ml_app.delayed_job_processes USING btree (worker_id);
 
 
 --
@@ -23500,11 +23500,87 @@ ALTER TABLE ONLY ref_data.redcap_data_dictionary_history
 SET search_path TO ml_app,ref_data;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261222112800'),
 ('20261218163500'),
+('20261217125248'),
 ('20261217100000'),
+('20261210195707'),
+('20261210184752'),
+('20261210183702'),
+('20261210183518'),
 ('20261117101500'),
+('20261110160734'),
+('20261110154942'),
+('20261110154941'),
+('20261110154940'),
+('20261110154939'),
+('20261110154938'),
+('20261110154937'),
+('20261110154934'),
+('20261110154933'),
+('20261110154932'),
+('20261110154931'),
+('20261110154930'),
+('20261110154117'),
+('20261110154116'),
+('20261110154115'),
+('20261110154114'),
+('20261110154113'),
+('20261110154112'),
+('20261110154111'),
+('20261110154109'),
+('20261109170302'),
+('20261109170301'),
+('20261109170300'),
+('20261027140000'),
+('20261027130000'),
 ('20261027120000'),
+('20260917111615'),
+('20260915192928'),
+('20260915152015'),
+('20260915145102'),
+('20260915144134'),
+('20260915143343'),
+('20260915143014'),
+('20260915140506'),
+('20260915140210'),
+('20260915135658'),
+('20260915135102'),
+('20260915135101'),
+('20260915134924'),
+('20260909095026'),
+('20260909095025'),
+('20260908172241'),
+('20260908172239'),
+('20260904160416'),
+('20260904160108'),
+('20260903192334'),
+('20260903190336'),
+('20260903190009'),
+('20260827175039'),
+('20260827174739'),
+('20260827143807'),
+('20260827143506'),
 ('20260827122800'),
+('20260827122114'),
+('20260827121750'),
+('20260825054152'),
+('20260825053851'),
+('20260824112922'),
+('20260824112604'),
+('20260814035545'),
+('20260814035242'),
+('20260806102510'),
+('20260806102202'),
+('20260806082648'),
+('20260806082646'),
+('20260806082259'),
+('20260806082258'),
+('20260805143332'),
+('20260805143036'),
+('20260805081100'),
+('20260805081018'),
+('20260805080705'),
 ('20260804160000'),
 ('20260730120000'),
 ('20260723161812'),
